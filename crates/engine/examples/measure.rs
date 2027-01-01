@@ -5,7 +5,7 @@ use std::hint::black_box;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use marker_engine::{Query, Sort, scan};
+use marker_engine::{Index, Query, Sort, scan};
 
 const ROUNDS: u32 = 20;
 
@@ -14,6 +14,25 @@ fn main() {
     let start = Instant::now();
     let index = scan(&roots, &["node_modules", ".git"]);
     println!("{} names in {:?}", index.len(), start.elapsed());
+
+    let saved = std::env::temp_dir().join("marker-measure.index");
+    let start = Instant::now();
+    index
+        .save(&saved)
+        .expect("the temporary folder takes files");
+    println!("saved in {:?}", start.elapsed());
+    let start = Instant::now();
+    let mut index = Index::load(&saved).expect("the file was just written");
+    println!("loaded in {:?}", start.elapsed());
+    let _ = std::fs::remove_file(&saved);
+    let start = Instant::now();
+    let changes = index.changes().expect("the journal is long enough");
+    let found = start.elapsed();
+    index.apply(changes);
+    println!(
+        "caught up in {:?}, of which {found:?} to look",
+        start.elapsed()
+    );
 
     for (text, sort) in [
         ("", Sort::Best),

@@ -12,6 +12,22 @@ pub enum Kind {
 }
 
 impl Kind {
+    const ALL: [Kind; 8] = [
+        Kind::Folder,
+        Kind::Picture,
+        Kind::Video,
+        Kind::Music,
+        Kind::Code,
+        Kind::Document,
+        Kind::Archive,
+        Kind::Other,
+    ];
+
+    /// The kind that `kind as u8` came from.
+    pub(crate) fn from_number(number: u8) -> Option<Kind> {
+        Kind::ALL.get(usize::from(number)).copied()
+    }
+
     /// Takes the lowercase name of a file.
     pub(crate) fn of_file(folded: &[u8]) -> Kind {
         let Some(dot) = memchr::memrchr(b'.', folded) else {

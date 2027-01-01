@@ -1,10 +1,14 @@
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
 use crate::Kind;
-use crate::fold::fold;
+use crate::fold::{fold, fold_into};
+use crate::folder::wide_path;
+use crate::journal::Position;
+use crate::scan::Batch;
 
 /// The place of a file or folder in the index.
 pub type Id = u32;
@@ -17,6 +21,9 @@ pub(crate) const END: u8 = 0;
 
 /// Every name in one long text, with the facts about each in columns next to it. A search reads
 /// `folded` from start to end, so the names must stay together in memory.
+///
+/// A file keeps its id for as long as the index lives. New files come at the end, and removed ones
+/// keep their place. So a parent always has a lower id than what is inside it.
 #[derive(Default)]
 pub struct Index {
     pub(crate) names: Vec<u8>,
@@ -29,11 +36,122 @@ pub struct Index {
     pub(crate) kinds: Vec<Kind>,
     /// True for what Windows and apps keep for themselves. Your own files come before these.
     pub(crate) background: Vec<bool>,
+    /// True for what was removed from the drive.
+    pub(crate) gone: Vec<bool>,
+    /// The drives or folders that were read. They have the first ids, in the same order.
+    pub(crate) roots: Vec<Root>,
+    /// The folded names of the folders that are left out.
+    pub(crate) skip: Vec<Vec<u8>>,
+}
+
+pub(crate) struct Root {
+    /// Every folder by the number that the file system gave it.
+    pub(crate) folders: HashMap<u64, Id>,
+    /// The index has every change before this place. Some drives keep no journal.
+    pub(crate) position: Option<Position>,
+}
+
+impl Root {
+    pub(crate) fn new(position: Option<Position>) -> Root {
+        Root {
+            folders: HashMap::new(),
+            position,
+        }
+    }
 }
 
 impl Index {
+    pub(crate) fn new(roots: Vec<Root>, skip: Vec<Vec<u8>>) -> Index {
+        Index {
+            starts: vec![0],
+            roots,
+            skip,
+            ..Index::default()
+        }
+    }
+
+    /// Whether this index is of these folders and leaves out the same names.
+    pub fn is_of(&self, roots: &[PathBuf], skip: &[&str]) -> bool {
+        let has_roots = self.roots.len() == roots.len()
+            && (0..)
+                .zip(roots)
+                .all(|(id, root)| wide_path(&self.path(id)) == wide_path(root));
+        has_roots
+            && self
+                .skip
+                .iter()
+                .map(Vec::as_slice)
+                .eq(skip.iter().map(|name| fold(name)))
+    }
+
+    /// Whether every drive keeps a journal. Without one, only a new scan finds what changed.
+    pub fn has_journals(&self) -> bool {
+        self.roots.iter().all(|root| root.position.is_some())
+    }
+
+    /// How many bytes the journals had when this index last took in changes.
+    pub fn journal_read(&self) -> u64 {
+        let positions = self.roots.iter().filter_map(|root| root.position);
+        positions.map(|position| position.next as u64).sum()
+    }
+
+    /// Adds what a scan found. The first batch has to start where the index ends.
+    pub(crate) fn append(&mut self, mut batches: Vec<Batch>) {
+        batches.sort_unstable_by_key(|batch| batch.first);
+        let count: usize = batches.iter().map(|batch| batch.entries.len()).sum();
+        let bytes: usize = batches.iter().map(|batch| batch.names.len()).sum::<usize>() + count;
+        self.make_room(count, bytes);
+        for batch in batches {
+            let parent_gone = batch.parent != NO_PARENT && self.gone[batch.parent as usize];
+            let mut rest = batch.names.as_slice();
+            for entry in batch.entries {
+                let (name, after) = rest.split_at(entry.name_bytes as usize);
+                rest = after;
+                let id = self.len() as Id;
+                if entry.kind == Kind::Folder && batch.parent != NO_PARENT && !parent_gone {
+                    self.roots[batch.root].folders.insert(entry.file_id, id);
+                }
+                self.names.extend_from_slice(name);
+                self.names.push(END);
+                fold_into(name, &mut self.folded);
+                self.folded.push(END);
+                self.starts.push(self.names.len() as u32);
+                self.parents.push(batch.parent);
+                self.sizes.push(entry.size);
+                self.modified.push(entry.modified);
+                self.kinds.push(entry.kind);
+                self.background.push(entry.background);
+                self.gone.push(parent_gone);
+            }
+        }
+    }
+
+    /// A full `Vec` doubles when it grows, which would take hundreds of megabytes here. This adds a
+    /// sixteenth.
+    fn make_room(&mut self, count: usize, bytes: usize) {
+        fn grow<T>(column: &mut Vec<T>, more: usize) {
+            if column.capacity() - column.len() < more {
+                column.reserve_exact(more + column.len() / 16);
+            }
+        }
+        grow(&mut self.names, bytes);
+        grow(&mut self.folded, bytes);
+        grow(&mut self.starts, count);
+        grow(&mut self.parents, count);
+        grow(&mut self.sizes, count);
+        grow(&mut self.modified, count);
+        grow(&mut self.kinds, count);
+        grow(&mut self.background, count);
+        grow(&mut self.gone, count);
+    }
+
     pub fn len(&self) -> usize {
         self.parents.len()
+    }
+
+    /// Whether a file was removed after it was found.
+    pub fn is_gone(&self, id: Id) -> bool {
+        self.gone[id as usize]
     }
 
     pub fn is_empty(&self) -> bool {
@@ -49,14 +167,18 @@ impl Index {
         &self.folded[self.range(id)]
     }
 
+    pub(crate) fn name_bytes(&self, id: Id) -> &[u8] {
+        &self.names[self.range(id)]
+    }
+
     fn os_name(&self, id: Id) -> OsString {
         // SAFETY: `names` only holds the encoded bytes of whole `OsString`s, each between two
         // starts, and it never leaves this process.
-        unsafe { OsString::from_encoded_bytes_unchecked(self.names[self.range(id)].to_vec()) }
+        unsafe { OsString::from_encoded_bytes_unchecked(self.name_bytes(id).to_vec()) }
     }
 
     pub fn name(&self, id: Id) -> String {
-        String::from_utf8_lossy(&self.names[self.range(id)]).into_owned()
+        String::from_utf8_lossy(self.name_bytes(id)).into_owned()
     }
 
     pub fn size(&self, id: Id) -> u64 {
@@ -87,6 +209,7 @@ impl Index {
         let name = fold(&path.file_name().unwrap_or_default().to_string_lossy());
         (0..self.len() as Id).into_par_iter().find_any(|id| {
             self.kind(*id) == Kind::Folder
+                && !self.gone[*id as usize]
                 && (self.folded_name(*id) == name || self.parent(*id).is_none())
                 && is_same(*id)
         })

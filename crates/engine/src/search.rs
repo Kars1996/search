@@ -119,6 +119,7 @@ impl Index {
             Some(wanted) => kind == wanted,
         };
         is_wanted
+            && !self.is_gone(id)
             && query.since.is_none_or(|since| self.modified(id) >= since)
             && self.size(id) >= query.at_least
             && query
