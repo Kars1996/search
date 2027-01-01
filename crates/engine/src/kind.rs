@@ -4,8 +4,10 @@ pub enum Kind {
     Folder,
     Picture,
     Video,
+    Music,
     Code,
     Document,
+    Archive,
     Other,
 }
 
@@ -21,6 +23,11 @@ impl Kind {
                 Kind::Picture
             }
             b"mp4" | b"mov" | b"mkv" | b"webm" | b"avi" | b"wmv" | b"m4v" => Kind::Video,
+            b"mp3" | b"flac" | b"wav" | b"m4a" | b"ogg" | b"opus" | b"aac" | b"wma" | b"aiff" => {
+                Kind::Music
+            }
+            b"zip" | b"rar" | b"7z" | b"tar" | b"gz" | b"tgz" | b"xz" | b"bz2" | b"zst"
+            | b"iso" | b"cab" => Kind::Archive,
             b"rs" | b"ts" | b"tsx" | b"js" | b"jsx" | b"mjs" | b"cjs" | b"py" | b"go" | b"c"
             | b"h" | b"cpp" | b"hpp" | b"cs" | b"java" | b"kt" | b"swift" | b"rb" | b"php"
             | b"lua" | b"sh" | b"ps1" | b"bat" | b"sql" | b"html" | b"css" | b"scss" | b"vue"

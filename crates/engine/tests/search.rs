@@ -211,3 +211,48 @@ fn marks_the_words_in_a_name() {
     assert!(highlights("banana", "src").is_empty());
     assert!(highlights("banana", "").is_empty());
 }
+
+#[test]
+fn finds_folders_only_when_asked() {
+    let files = [r"main\main.rs", r"old main\b.rs"];
+    assert_eq!(search(&files, text("main")), ["main.rs"]);
+    let folders = Query {
+        kind: Some(Kind::Folder),
+        ..text("main")
+    };
+    assert_eq!(search(&files, folders), ["main", "old main"]);
+}
+
+#[test]
+fn keeps_new_and_large_files() {
+    let files = ["0.txt", "1.txt", "2.txt", "3.txt"];
+    let new = Query {
+        since: Some(1_000_002),
+        sort: Sort::Name,
+        ..Query::default()
+    };
+    assert_eq!(search(&files, new), ["2.txt", "3.txt"]);
+    let large = Query {
+        at_least: 3,
+        ..Query::default()
+    };
+    assert_eq!(search(&files, large), ["3.txt"]);
+}
+
+#[test]
+fn finds_a_folder_by_its_path() {
+    let folder = folder_with(&[r"one\src\a.rs", r"two\src\b.rs"]);
+    let index = read(&folder);
+    let wanted = folder.path().join(r"TWO\Src");
+    let id = index.folder(&wanted).unwrap();
+    let inside = Query {
+        folder: Some(id),
+        ..Query::default()
+    };
+    assert_eq!(names(&index, index.search(&inside)), ["b.rs"]);
+    assert_eq!(
+        index.folder(folder.path()).map(|id| index.parent(id)),
+        Some(None)
+    );
+    assert_eq!(index.folder(&folder.path().join("three")), None);
+}
