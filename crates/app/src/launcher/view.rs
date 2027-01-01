@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -10,12 +11,11 @@ use crate::format;
 use crate::motion::{MOVE, Motion, OUT};
 use crate::theme;
 
+use super::filters::{Filters, KINDS};
 use super::layout::{FIELD_HEIGHT, Layout, PADDING, PICKED_HEIGHT, ROW_HEIGHT, Rect, knob_part};
 use super::parts::{icon, reading_line, round, toast};
 use super::scroll::Scroll;
-use super::{
-    CONTEXT, Close, CopyPath, Grow, Hold, KINDS, Launcher, MOST_ROWS, Mode, Open, Quit, Reveal,
-};
+use super::{CONTEXT, Close, CopyPath, Grow, Hold, Launcher, MOST_ROWS, Mode, Open, Quit, Reveal};
 
 const PICK: Duration = Duration::from_millis(180);
 const GROW: Duration = Duration::from_millis(260);
@@ -65,12 +65,12 @@ impl Launcher {
             row.go(height, length(PICK), OUT, now);
         }
         for (chip, (kind, _)) in self.chips.iter_mut().zip(KINDS) {
-            chip.go(on(kind == self.kind), length(SWAP), OUT, now);
+            chip.go(on(kind == self.filters.kind), length(SWAP), OUT, now);
         }
         let has_label = self.has_label || matches!(self.hold, Some(Hold::Knob));
         self.label.go(on(has_label), length(SWAP), OUT, now);
-        self.sort_menu
-            .go(on(self.has_sort_menu), length(SWAP), OUT, now);
+        self.menu_shown
+            .go(on(self.menu.is_some()), length(SWAP), OUT, now);
 
         let motions = [
             self.openness,
@@ -78,7 +78,7 @@ impl Launcher {
             self.full,
             self.height,
             self.label,
-            self.sort_menu,
+            self.menu_shown,
         ];
         let is_done = |motion: &Motion| motion.is_done(now);
         !(motions.iter().all(is_done)
@@ -105,6 +105,12 @@ impl Launcher {
             .line_height(px(layout.mix(32., 26.)))
             .font_weight(FontWeight::MEDIUM)
             .child(icon(assets::FIND, layout.mix(18., 16.)))
+            .children(
+                self.filters
+                    .folder
+                    .as_ref()
+                    .map(|folder| folder_chip(folder, cx)),
+            )
             .child(div().flex_1().min_w_0().child(self.field.clone()))
             .when(is_reading, |row| {
                 row.child(
@@ -208,6 +214,32 @@ impl Launcher {
     }
 }
 
+/// The folder that is searched, in front of the text.
+fn folder_chip(folder: &Path, cx: &mut Context<Launcher>) -> Div {
+    let name = folder.file_name().unwrap_or(folder.as_os_str());
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .max_w(px(220.))
+        .h(px(36.))
+        .pl(px(14.))
+        .pr(px(5.))
+        .rounded_full()
+        .bg(rgb(theme::CHIP))
+        .text_size(px(15.))
+        .child(div().min_w_0().truncate().child(name.display().to_string()))
+        .child(
+            round(26.)
+                .id("leave")
+                .child(icon(assets::CROSS, 11.))
+                .on_click(cx.listener(|launcher, _, _, cx| {
+                    launcher.set_filters(cx, |filters| filters.folder = None);
+                })),
+        )
+}
+
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
@@ -248,7 +280,7 @@ impl Render for Launcher {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|launcher, _, _, cx| {
-                    launcher.has_sort_menu = false;
+                    launcher.menu = None;
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -273,7 +305,25 @@ impl Render for Launcher {
                         .top(px(layout.mix(FIELD_HEIGHT + 6., 146.)))
                         .text_size(px(17.))
                         .text_color(rgb(theme::DIM))
-                        .child("Nothing found."),
+                        .flex()
+                        .gap(px(14.))
+                        .child("Nothing found.")
+                        .when(self.filters.is_narrow(), |this| {
+                            this.child(
+                                div()
+                                    .id("widen")
+                                    .cursor_pointer()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(theme::INK))
+                                    .hover(|style| style.text_color(rgb(theme::MARK)))
+                                    .child("Clear filters")
+                                    .on_click(cx.listener(|launcher, _, _, cx| {
+                                        launcher.set_filters(cx, |filters| {
+                                            *filters = Filters::default();
+                                        });
+                                    })),
+                            )
+                        }),
                 )
             })
             .when(has_panel, |frame| {
@@ -306,16 +356,20 @@ impl Render for Launcher {
             .on_action(cx.listener(|launcher, _: &Close, window, cx| {
                 launcher.step_back(window, cx);
             }))
+            .on_action(cx.listener(Launcher::leave_folder))
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|launcher, _, window, cx| {
-                    if launcher.mode == Mode::Pill {
+                    if launcher.menu.take().is_some() {
+                        cx.notify();
+                    } else if launcher.mode == Mode::Pill {
                         launcher.close(window, cx);
                     }
                 }),
             )
             .child(frame)
+            .children(self.render_menu(layout, now, window, cx))
             .when(!has_panel, |screen| {
                 screen.children(self.toast.clone().map(toast))
             })

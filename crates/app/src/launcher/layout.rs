@@ -2,6 +2,8 @@
 
 use gpui::{Bounds, Div, Pixels, Point, Size, Styled, point, px, size};
 
+use super::menu::Menu;
+
 pub const FIELD_HEIGHT: f32 = 72.;
 pub const ROW_HEIGHT: f32 = 60.;
 pub const PICKED_HEIGHT: f32 = 254.;
@@ -15,6 +17,9 @@ const PANEL_SIZE: (f32, f32) = (1220., 740.);
 const PANEL_RADIUS: f32 = 32.;
 /// The least room between the panel and the edge of the screen.
 const MARGIN: f32 = 16.;
+
+const DROPDOWN_WIDTH: f32 = 150.;
+const GAP: f32 = 8.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -186,8 +191,28 @@ impl Layout {
     }
 
     pub fn field(self) -> Rect {
-        Rect::new(0., 0., self.frame.width, FIELD_HEIGHT)
-            .mix(Rect::new(24., 20., 560., 52.), self.turn)
+        Rect::new(0., 0., self.frame.width, FIELD_HEIGHT).mix(self.panel_field(), self.turn)
+    }
+
+    fn panel_field(self) -> Rect {
+        let rest = 3. * (DROPDOWN_WIDTH + GAP) + 176.;
+        Rect::new(24., 20., (self.frame.width - rest).min(560.), 52.)
+    }
+
+    /// The button that opens a menu.
+    pub fn dropdown(self, menu: Menu) -> Rect {
+        let place = match menu {
+            Menu::Time => 0.,
+            Menu::Size => 1.,
+            Menu::Sort | Menu::File(_) => 2.,
+        };
+        let field = self.panel_field();
+        Rect::new(
+            field.left + field.width + GAP + place * (DROPDOWN_WIDTH + GAP),
+            field.top,
+            DROPDOWN_WIDTH,
+            field.height,
+        )
     }
 
     pub fn list(self) -> Rect {

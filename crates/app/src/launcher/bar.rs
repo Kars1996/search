@@ -1,18 +1,20 @@
-//! The top of the panel: what it is dragged by, the kinds, the order and the window buttons.
+//! The top of the panel: what it is dragged by, the filters and the window buttons.
 
 use std::time::Instant;
 
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, Window, div,
-    point, prelude::*, px, rgb, rgba,
+    Context, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, Window, div, point,
+    prelude::*, px, rgb, rgba,
 };
 
 use crate::assets;
 use crate::theme;
 
+use super::filters::{KINDS, SIZES, SORTS, TIMES, name_of};
 use super::layout::Layout;
-use super::parts::{colored_icon, icon, round};
-use super::{Hold, KINDS, Launcher, SORTS};
+use super::menu::Menu;
+use super::parts::{icon, round};
+use super::{Hold, Launcher};
 
 const HANDLE_HEIGHT: f32 = 132.;
 
@@ -46,12 +48,43 @@ impl Launcher {
     }
 
     pub(super) fn render_bar(&self, layout: Layout, now: Instant, cx: &mut Context<Self>) -> Div {
-        let shown = layout.panel_only();
+        let filters = &self.filters;
+        // Only its children take clicks, so that the space between them still moves the panel.
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h_0()
+            .opacity(layout.panel_only())
+            .text_size(px(16.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(self.render_kinds(layout, now, cx))
+            .children([
+                dropdown(name_of(&TIMES, &filters.time), Menu::Time, layout, cx),
+                dropdown(name_of(&SIZES, &filters.at_least), Menu::Size, layout, cx),
+                dropdown(name_of(&SORTS, &filters.sort), Menu::Sort, layout, cx),
+            ])
+            .child(
+                div()
+                    .absolute()
+                    .right(px(18.))
+                    .top(px(24.))
+                    .occlude()
+                    .flex()
+                    .child(window_button(assets::SHRINK, Launcher::shrink, cx))
+                    .child(window_button(assets::FILL, Launcher::toggle_full, cx))
+                    .child(window_button(assets::CLOSE, Launcher::close, cx)),
+            )
+    }
+
+    fn render_kinds(&self, layout: Layout, now: Instant, cx: &mut Context<Self>) -> Stateful<Div> {
         let chips = KINDS.into_iter().zip(self.chips).map(|((kind, name), on)| {
             let on = on.value(now);
             div()
                 .id(name)
                 .flex()
+                .flex_none()
                 .items_center()
                 .h(px(40.))
                 .px(px(15.))
@@ -61,132 +94,57 @@ impl Launcher {
                 .text_color(rgb(theme::mix(theme::DIM, theme::INK, on)))
                 .hover(|style| style.text_color(rgb(theme::INK)))
                 .child(name)
-                .on_click(cx.listener(move |launcher, _, _, cx| launcher.set_kind(kind, cx)))
+                .on_click(cx.listener(move |launcher, _, _, cx| {
+                    launcher.set_filters(cx, |filters| filters.kind = kind);
+                }))
         });
-        // Only its children take clicks, so that the space between them still moves the panel.
         div()
+            .id("kinds")
             .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .h_0()
-            .opacity(shown)
-            .text_size(px(16.))
-            .font_weight(FontWeight::MEDIUM)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(24.))
-                    .top(px(84.))
-                    .occlude()
-                    .flex()
-                    .gap(px(2.))
-                    .children(chips),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right(px(18.))
-                    .top(px(24.))
-                    .occlude()
-                    .flex()
-                    .child(
-                        round(44.)
-                            .id("shrink")
-                            .child(icon(assets::SHRINK, 12.))
-                            .on_click(cx.listener(|launcher, _, window, cx| {
-                                launcher.shrink(window, cx);
-                            })),
-                    )
-                    .child(
-                        round(44.)
-                            .id("fill")
-                            .child(icon(assets::FILL, 12.))
-                            .on_click(cx.listener(|launcher, _, window, cx| {
-                                launcher.toggle_full(window, cx);
-                            })),
-                    )
-                    .child(
-                        round(44.)
-                            .id("close")
-                            .child(icon(assets::CLOSE, 12.))
-                            .on_click(
-                                cx.listener(|launcher, _, window, cx| launcher.close(window, cx)),
-                            ),
-                    ),
-            )
-            .child(self.render_sort(cx))
-            .children(self.render_sort_menu(now, cx))
-    }
-
-    fn render_sort(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let name = SORTS
-            .into_iter()
-            .find_map(|(sort, name)| (sort == self.sort).then_some(name));
-        div()
-            .id("sort")
-            .absolute()
-            .left(px(594.))
-            .top(px(20.))
+            .left(px(24.))
+            .top(px(84.))
+            .max_w(px(layout.list().width - 16.))
+            .overflow_x_scroll()
             .occlude()
             .flex()
-            .items_center()
-            .gap(px(10.))
-            .h(px(52.))
-            .px(px(18.))
-            .rounded_full()
-            .cursor_pointer()
-            .bg(rgb(theme::ROW))
-            .hover(|style| style.bg(rgb(theme::CONTROL)))
-            .children(name)
-            .child(icon(assets::DOWN, 10.))
-            // The panel closes the menu on every mouse press, which would open it again here.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|launcher, _, _, cx| {
-                launcher.has_sort_menu = !launcher.has_sort_menu;
-                cx.notify();
-            }))
+            .gap(px(2.))
+            .children(chips)
     }
+}
 
-    fn render_sort_menu(&self, now: Instant, cx: &mut Context<Self>) -> Option<Div> {
-        let shown = self.sort_menu.value(now);
-        let items = SORTS.into_iter().map(|(sort, name)| {
-            div()
-                .id(name)
-                .flex()
-                .items_center()
-                .justify_between()
-                .h(px(44.))
-                .px(px(14.))
-                .rounded(px(16.))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgba(theme::EDGE)))
-                .child(name)
-                .when(sort == self.sort, |item| {
-                    item.child(colored_icon(assets::CHECK, 12., rgb(theme::INK)))
-                })
-                .on_click(
-                    cx.listener(move |launcher, _: &ClickEvent, _: &mut Window, cx| {
-                        launcher.set_sort(sort, cx);
-                    }),
-                )
-        });
-        (shown > 0.).then(|| {
-            div()
-                .absolute()
-                .left(px(594.))
-                .top(px(80. - 4. * (1. - shown)))
-                .occlude()
-                .w(px(210.))
-                .p(px(6.))
-                .rounded(px(22.))
-                .border_1()
-                .border_color(rgba(theme::EDGE))
-                .bg(rgb(theme::MENU))
-                .shadow_lg()
-                .opacity(shown)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .children(items)
-        })
-    }
+fn dropdown(
+    name: &'static str,
+    menu: Menu,
+    layout: Layout,
+    cx: &mut Context<Launcher>,
+) -> Stateful<Div> {
+    let place = layout.dropdown(menu);
+    place
+        .place(div())
+        .id(("dropdown", place.left as usize))
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(px(20.))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(rgb(theme::SHEET))
+        .hover(|style| style.bg(rgb(theme::CONTROL)))
+        .child(name)
+        .child(icon(assets::DOWN, 10.))
+        // The panel closes the menu on every mouse press, which would open it again here.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |launcher, _, _, cx| launcher.toggle_menu(menu, cx)))
+}
+
+fn window_button(
+    path: &'static str,
+    run: fn(&mut Launcher, &mut Window, &mut Context<Launcher>),
+    cx: &mut Context<Launcher>,
+) -> Stateful<Div> {
+    round(44.)
+        .id(path)
+        .child(icon(path, 12.))
+        .on_click(cx.listener(move |launcher, _, window, cx| run(launcher, window, cx)))
 }

@@ -1,8 +1,10 @@
 //! The pill, and the panel it opens into.
 
 mod bar;
+mod filters;
 mod layout;
 mod list;
+mod menu;
 mod parts;
 mod scroll;
 mod side;
@@ -16,15 +18,17 @@ use gpui::{
     App, AppContext, ClipboardItem, Context, Entity, Focusable, KeyBinding, Point, SharedString,
     Task, Window, actions,
 };
-use marker_engine::{Id, Index, Kind, Query, Sort};
+use marker_engine::{Id, Index};
 
-use crate::field::{Changed, Field};
+use crate::field::{Backspace, Changed, Field};
 use crate::library::Library;
 use crate::motion::{MOVE, Motion, OUT};
 use crate::previews::Previews;
 use crate::system::Overlay;
 
+use filters::{Filters, KINDS};
 use layout::{FIELD_HEIGHT, Layout, PANEL_ROW_HEIGHT, ROW_HEIGHT};
+use menu::Menu;
 use scroll::Scroll;
 
 const CONTEXT: &str = "Launcher";
@@ -37,21 +41,6 @@ const LEAVE: Duration = Duration::from_millis(90);
 const TURN: Duration = Duration::from_millis(520);
 const TOAST: Duration = Duration::from_millis(1800);
 const LABEL: Duration = Duration::from_millis(700);
-
-const KINDS: [(Option<Kind>, &str); 5] = [
-    (None, "All"),
-    (Some(Kind::Picture), "Pictures"),
-    (Some(Kind::Video), "Videos"),
-    (Some(Kind::Code), "Code"),
-    (Some(Kind::Document), "Documents"),
-];
-
-const SORTS: [(Sort, &str); 4] = [
-    (Sort::Best, "Best match"),
-    (Sort::Newest, "Newest"),
-    (Sort::Name, "A to Z"),
-    (Sort::Largest, "Largest"),
-];
 
 actions!(
     launcher,
@@ -106,8 +95,7 @@ pub struct Launcher {
     mode: Mode,
     /// Shows your newest files before anything is typed.
     shows_recent: bool,
-    kind: Option<Kind>,
-    sort: Sort,
+    filters: Filters,
     found: Found,
     picked: usize,
     search: Task<()>,
@@ -122,7 +110,9 @@ pub struct Launcher {
     scroll: Scroll,
     has_label: bool,
     label_end: Task<()>,
-    has_sort_menu: bool,
+    menu: Option<Menu>,
+    /// The menu to draw while it fades out.
+    last_menu: Menu,
     region: Task<()>,
 
     openness: Motion,
@@ -132,7 +122,7 @@ pub struct Launcher {
     rows: [Motion; MOST_ROWS],
     chips: [Motion; KINDS.len()],
     label: Motion,
-    sort_menu: Motion,
+    menu_shown: Motion,
 }
 
 impl Launcher {
@@ -158,8 +148,7 @@ impl Launcher {
             is_open: false,
             mode: Mode::Pill,
             shows_recent: false,
-            kind: None,
-            sort: Sort::Best,
+            filters: Filters::default(),
             found: Found::default(),
             picked: 0,
             search: Task::ready(()),
@@ -172,7 +161,8 @@ impl Launcher {
             scroll: Scroll::default(),
             has_label: false,
             label_end: Task::ready(()),
-            has_sort_menu: false,
+            menu: None,
+            last_menu: Menu::Sort,
             region: Task::ready(()),
             openness: Motion::still(0.),
             turn: Motion::still(0.),
@@ -181,7 +171,7 @@ impl Launcher {
             rows: [Motion::still(ROW_HEIGHT); MOST_ROWS],
             chips: [Motion::still(0.); KINDS.len()],
             label: Motion::still(0.),
-            sort_menu: Motion::still(0.),
+            menu_shown: Motion::still(0.),
         }
     }
 
@@ -217,7 +207,7 @@ impl Launcher {
         }
         self.is_open = false;
         self.hold = None;
-        self.has_sort_menu = false;
+        self.menu = None;
         self.openness.go(0., LEAVE, OUT, Instant::now());
         cx.spawn_in(window, async move |launcher, cx| {
             cx.background_executor().timer(LEAVE).await;
@@ -257,17 +247,16 @@ impl Launcher {
         self.leave_panel(cx);
     }
 
-    /// The pill can't show a kind, an order or a place further down the list, so it has none.
+    /// The pill can't show filters or a place further down the list, so it has none.
     fn leave_panel(&mut self, cx: &mut Context<Self>) {
-        self.has_sort_menu = false;
+        self.menu = None;
         self.hold = None;
         self.scroll = Scroll::default();
         if self.picked >= MOST_ROWS {
             self.picked = 0;
         }
-        if self.kind.is_some() || self.sort != Sort::Best {
-            self.kind = None;
-            self.sort = Sort::Best;
+        if self.filters != Filters::default() {
+            self.filters = Filters::default();
             self.search_again(cx);
         }
     }
@@ -339,8 +328,8 @@ impl Launcher {
 
     /// The close key goes back one step at a time.
     fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.has_sort_menu {
-            self.has_sort_menu = false;
+        if self.menu.is_some() {
+            self.menu = None;
             cx.notify();
         } else if self.mode == Mode::Panel {
             self.shrink(window, cx);
@@ -369,21 +358,12 @@ impl Launcher {
             cx.notify();
             return;
         }
-        let query = Query {
-            text,
-            kind: self.kind,
-            sort: self.sort,
-            ..Query::default()
-        };
+        let filters = self.filters.clone();
         self.search = cx.spawn(async move |launcher, cx| {
             let found = cx
                 .background_spawn(async move {
-                    let files = index.search(&query);
-                    Found {
-                        index,
-                        files,
-                        text: query.text,
-                    }
+                    let files = filters.search(text.clone(), &index);
+                    Found { index, files, text }
                 })
                 .await;
             let _ = launcher.update(cx, |launcher, cx| {
@@ -394,17 +374,24 @@ impl Launcher {
         });
     }
 
-    fn set_kind(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
-        self.kind = kind;
+    fn set_filters(&mut self, cx: &mut Context<Self>, set: impl FnOnce(&mut Filters)) {
+        set(&mut self.filters);
         self.search_again(cx);
         cx.notify();
     }
 
-    fn set_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
-        self.sort = sort;
-        self.has_sort_menu = false;
-        self.search_again(cx);
-        cx.notify();
+    /// Shows everything inside one folder.
+    fn search_in(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.grow(window, cx);
+        self.field.update(cx, |field, cx| field.clear(cx));
+        self.set_filters(cx, |filters| filters.folder = Some(folder));
+    }
+
+    /// Backspace at the start of the field takes away the folder that is shown there.
+    fn leave_folder(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
+        if self.filters.folder.is_some() {
+            self.set_filters(cx, |filters| filters.folder = None);
+        }
     }
 
     /// How many files the arrow keys can reach.
