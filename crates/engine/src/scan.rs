@@ -15,12 +15,7 @@ use crate::folder::{OpenFolder, for_each_entry, wide_path};
 use crate::index::{Id, Index, NO_PARENT, Root};
 use crate::journal::Position;
 use crate::kind::Kind;
-
-/// Folders at the top of a drive that belong to Windows or to installed apps.
-const SYSTEM_FOLDERS: [&[u8]; 3] = [b"windows", b"program files", b"program files (x86)"];
-
-/// Where apps keep their files inside your own folder.
-const APP_FOLDER: &[u8] = b"appdata";
+use crate::rules::{Place, Rule, Rules};
 
 /// What one folder contains. Its entries take the ids from `first` on, in order.
 pub struct Batch {
@@ -36,6 +31,9 @@ pub struct Entry {
     pub modified: u32,
     pub size: u64,
     pub kind: Kind,
+    /// Whether Windows hides it, or its name starts with a dot.
+    pub hidden: bool,
+    /// Whether it comes after every other result.
     pub background: bool,
     pub file_id: u64,
 }
@@ -45,7 +43,6 @@ pub struct Folder {
     pub root: usize,
     /// Ends in a backslash.
     pub path: Vec<u16>,
-    pub is_root: bool,
     pub background: bool,
 }
 
@@ -60,23 +57,23 @@ pub struct Listing {
 
 /// Collects what folders contain, from several threads at once.
 pub struct Scan<'a> {
-    skip: &'a [Vec<u8>],
+    rules: &'a Rules,
     next: AtomicU32,
     batches: Mutex<Vec<Batch>>,
 }
 
-/// Reads every folder below `roots`, except folders with a name in `skip`. A folder that can't be
+/// Reads every folder below `roots`, except what `rules` skips. A folder that can't be
 /// opened is left out, because Windows closes some to everyone but itself.
-pub fn scan(roots: &[PathBuf], skip: &[&str]) -> Index {
-    let skip: Vec<Vec<u8>> = skip.iter().map(|name| fold(name)).collect();
-    let scan = Scan::new(&skip, roots.len() as Id);
+pub fn scan(roots: &[PathBuf], rules: &[Rule]) -> Index {
+    let rules = Rules::new(rules);
+    let scan = Scan::new(&rules, roots.len() as Id);
     let mut index = Index::new(
         // What changes during the scan comes after this place in the journal.
         roots
             .iter()
             .map(|root| Root::new(Position::now(root)))
             .collect(),
-        skip.clone(),
+        Rules::new(rules.list()),
     );
     index.append(vec![root_batch(roots)]);
     rayon::scope(|scope| {
@@ -89,7 +86,6 @@ pub fn scan(roots: &[PathBuf], skip: &[&str]) -> Index {
                 id: id as Id,
                 root: id,
                 path,
-                is_root: true,
                 background: false,
             };
             let scan = &scan;
@@ -98,6 +94,10 @@ pub fn scan(roots: &[PathBuf], skip: &[&str]) -> Index {
     });
     index.append(scan.into_batches());
     index
+}
+
+fn folded_path(path: &[u16]) -> Vec<u8> {
+    fold(String::from_utf16_lossy(path).trim_end_matches('\\'))
 }
 
 fn root_batch(roots: &[PathBuf]) -> Batch {
@@ -113,6 +113,7 @@ fn root_batch(roots: &[PathBuf]) -> Batch {
                 modified: 0,
                 size: 0,
                 kind: Kind::Folder,
+                hidden: false,
                 background: false,
                 file_id: 0,
             }
@@ -129,9 +130,9 @@ fn root_batch(roots: &[PathBuf]) -> Batch {
 
 impl<'scope> Scan<'scope> {
     /// New entries take the ids from `next` on.
-    pub fn new(skip: &'scope [Vec<u8>], next: Id) -> Scan<'scope> {
+    pub fn new(rules: &'scope Rules, next: Id) -> Scan<'scope> {
         Scan {
-            skip,
+            rules,
             next: AtomicU32::new(next),
             batches: Mutex::default(),
         }
@@ -165,14 +166,18 @@ impl<'scope> Scan<'scope> {
             fold_into(name, &mut folded);
 
             let is_folder = found.attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-            if is_folder && self.skip.contains(&folded) {
-                return;
-            }
-            let background = folder.background
-                || found.attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
-                || folded.starts_with(b".")
-                || is_folder && folded == APP_FOLDER
-                || folder.is_root && is_folder && SYSTEM_FOLDERS.contains(&folded.as_slice());
+            let place = if is_folder {
+                self.rules.place_of(&folded, || folded_path(&folder.path))
+            } else {
+                None
+            };
+            let hidden = found.attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
+                || folded.starts_with(b".");
+            let background = match place {
+                Some(Place::Skip) => return,
+                Some(place) => place == Place::Last,
+                None => folder.background || hidden,
+            };
             let entry = Entry {
                 name_bytes: name.len() as u32,
                 modified: found.modified,
@@ -182,6 +187,7 @@ impl<'scope> Scan<'scope> {
                 } else {
                     Kind::of_file(&folded)
                 },
+                hidden,
                 background,
                 file_id: found.file_id,
             };
@@ -217,7 +223,6 @@ impl<'scope> Scan<'scope> {
                 id: first + place,
                 root: folder.root,
                 path,
-                is_root: false,
                 background: entries[place as usize].background,
             };
             scope.spawn(move |scope| self.read(child, scope));

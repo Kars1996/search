@@ -5,14 +5,15 @@ use std::hint::black_box;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use marker_engine::{Index, Query, Sort, scan};
+use marker_engine::{Index, Place, Query, Rule, Sort, scan};
 
 const ROUNDS: u32 = 20;
 
 fn main() {
     let roots: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let start = Instant::now();
-    let index = scan(&roots, &["node_modules", ".git"]);
+    let rules = ["node_modules", ".git"].map(|name| Rule::new(name, Place::Skip));
+    let index = scan(&roots, &rules);
     println!("{} names in {:?}", index.len(), start.elapsed());
 
     let saved = std::env::temp_dir().join("marker-measure.index");
