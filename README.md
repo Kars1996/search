@@ -22,7 +22,9 @@ Press <kbd>Win</kbd> <kbd>Space</kbd> anywhere.
 | <kbd>Enter</kbd> | Open it |
 | <kbd>Ctrl</kbd> <kbd>Enter</kbd> | Show it in its folder |
 | <kbd>Ctrl</kbd> <kbd>C</kbd> | Copy its path |
-| <kbd>Esc</kbd> | Close |
+| <kbd>Tab</kbd> | Show every result in a larger panel |
+| <kbd>Page Up</kbd> <kbd>Page Down</kbd> | Move a page in the panel |
+| <kbd>Esc</kbd> | Go back to the small window, then close |
 | <kbd>Ctrl</kbd> <kbd>Q</kbd> | Quit Marker |
 
 Type words in any order. Each one has to be somewhere in the path, and at least one in the name, so `main marker` finds `marker\src\main.rs`.
