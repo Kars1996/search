@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use gpui::{Result, Window};
+use gpui::{Bounds, Result, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, SIZE,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE,
     WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
@@ -16,9 +16,13 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
-    GetMonitorInfoW, GetObjectW, HBITMAP, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    ReleaseDC,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateRectRgn, DIB_RGB_COLORS,
+    DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, GetObjectW, HBITMAP, MONITOR_DEFAULTTONEAREST,
+    MONITORINFO, MonitorFromPoint, ReleaseDC, SetWindowRgn,
+};
+use windows::Win32::Storage::EnhancedStorage::{
+    PKEY_Image_HorizontalSize, PKEY_Image_VerticalSize, PKEY_Video_FrameHeight,
+    PKEY_Video_FrameWidth,
 };
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
@@ -28,15 +32,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY,
+    IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetCursorPos, GetMessageW, HC_ACTION, HWND_TOPMOST, KBDLLHOOKSTRUCT, MSG,
-    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, WH_KEYBOARD_LL, WM_KEYDOWN,
+    CallNextHookEx, GetCursorPos, GetMessageW, GetWindowRect, HC_ACTION, HWND_NOTOPMOST,
+    HWND_TOPMOST, KBDLLHOOKSTRUCT, MSG, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos,
+    SetWindowsHookExW, ShowWindow, SystemParametersInfoW, WH_KEYBOARD_LL, WM_KEYDOWN,
     WM_SYSKEYDOWN,
 };
-use windows::core::{BOOL, HSTRING, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, w};
 
 /// The value of `DRIVE_FIXED`, which the `windows` crate keeps in another module.
 const DRIVE_FIXED: u32 = 3;
@@ -120,6 +125,7 @@ impl Overlay {
 
     /// Covers the screen the mouse is on, without the taskbar.
     pub fn show(self) {
+        self.keep_all();
         let mut mouse = POINT::default();
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -142,6 +148,36 @@ impl Overlay {
                 );
             }
         }
+    }
+
+    /// Keeps only the part that shows the panel, in dots from the top left of the window. Clicks
+    /// next to it then reach the programs behind, and other windows can cover it.
+    pub fn keep_only(self, part: Bounds<i32>) {
+        let mut frame = RECT::default();
+        let mut inside = POINT::default();
+        // SAFETY: both structs live past the calls. Windows owns the region once it is set.
+        unsafe {
+            let _ = GetWindowRect(self.0, &mut frame);
+            let _ = ClientToScreen(self.0, &mut inside);
+            let left = inside.x - frame.left + part.left();
+            let top = inside.y - frame.top + part.top();
+            let region = CreateRectRgn(left, top, left + part.size.width, top + part.size.height);
+            SetWindowRgn(self.0, Some(region), true);
+        }
+        self.stack(HWND_NOTOPMOST);
+    }
+
+    /// Undoes `keep_only`.
+    pub fn keep_all(self) {
+        // SAFETY: no region is the normal state of a window.
+        unsafe { SetWindowRgn(self.0, None, true) };
+        self.stack(HWND_TOPMOST);
+    }
+
+    fn stack(self, place: HWND) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        // SAFETY: the call only changes which windows this one is above.
+        let _ = unsafe { SetWindowPos(self.0, Some(place), 0, 0, 0, 0, flags) };
     }
 
     pub fn hide(self) {
@@ -251,27 +287,53 @@ pub struct Pixels {
     pub bytes: Vec<u8>,
 }
 
+/// Runs something that needs COM, which each thread starts and ends for itself.
+fn with_com<T>(run: impl FnOnce() -> T) -> T {
+    // SAFETY: each start that worked has its end on the same thread, after `run` let go of its items.
+    let started = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    let result = run();
+    if started {
+        // SAFETY: see above.
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+fn shell_item<T: Interface>(path: &Path) -> Option<T> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the text ends in a null and lives past the call.
+    unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.ok()
+}
+
+/// How wide and high a picture or video is.
+pub fn pixel_size(path: &Path) -> Option<(u32, u32)> {
+    with_com(|| {
+        let item: IShellItem2 = shell_item(path)?;
+        [
+            (PKEY_Image_HorizontalSize, PKEY_Image_VerticalSize),
+            (PKEY_Video_FrameWidth, PKEY_Video_FrameHeight),
+        ]
+        .into_iter()
+        .find_map(|(width, height)| {
+            // SAFETY: both keys live past the calls.
+            unsafe { Some((item.GetUInt32(&width).ok()?, item.GetUInt32(&height).ok()?)) }
+        })
+    })
+}
+
 /// The picture Explorer shows for a file, at most `side` dots wide and high.
 pub fn thumbnail(path: &Path, side: i32) -> Option<Pixels> {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: each start of COM has its end on the same thread, and the item is gone before it.
-    // The bitmap is ours to delete once it is copied.
-    unsafe {
-        let started = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
-        let pixels = (|| {
-            let item: IShellItemImageFactory =
-                SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
-            let limit = SIZE { cx: side, cy: side };
+    with_com(|| {
+        let item: IShellItemImageFactory = shell_item(path)?;
+        let limit = SIZE { cx: side, cy: side };
+        // SAFETY: the bitmap is ours to delete once it is copied.
+        unsafe {
             let bitmap = item.GetImage(limit, SIIGBF_THUMBNAILONLY).ok()?;
             let pixels = copy_bitmap(bitmap);
             let _ = DeleteObject(bitmap.into());
             pixels
-        })();
-        if started {
-            CoUninitialize();
         }
-        pixels
-    }
+    })
 }
 
 fn copy_bitmap(bitmap: HBITMAP) -> Option<Pixels> {
