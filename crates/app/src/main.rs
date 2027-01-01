@@ -6,9 +6,13 @@ mod format;
 mod launcher;
 mod library;
 mod motion;
+mod parts;
 mod previews;
+mod settings;
+mod settings_window;
 mod system;
 mod theme;
+mod tray_menu;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -16,15 +20,18 @@ use gpui::{App, AppContext, QuitMode, Result, WindowBackgroundAppearance, Window
 
 use crate::launcher::Launcher;
 use crate::library::Library;
+use crate::settings::Settings;
+use crate::system::startup::IN_BACKGROUND;
+use crate::system::{Event, tray};
 
 fn main() -> Result<()> {
-    let Some(wake_ups) = system::wake_ups()? else {
+    let Some(events) = system::events()? else {
         return Ok(());
     };
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx| {
-            if let Err(error) = start(wake_ups, cx) {
+            if let Err(error) = start(events, cx) {
                 eprintln!("Marker can't start: {error:#}");
                 cx.quit();
             }
@@ -32,12 +39,19 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn start(mut wake_ups: UnboundedReceiver<()>, cx: &mut App) -> Result<()> {
+fn start(mut events: UnboundedReceiver<Event>, cx: &mut App) -> Result<()> {
     assets::load_fonts(cx)?;
     cx.set_quit_mode(QuitMode::Explicit);
     cx.set_reduce_motion(!system::shows_animations());
     field::bind_keys(cx);
     launcher::bind_keys(cx);
+    settings_window::bind_keys(cx);
+    Settings::load(cx);
+    cx.on_app_quit(|_| {
+        tray::hide();
+        async {}
+    })
+    .detach();
 
     let library = Library::open(cx);
     let options = WindowOptions {
@@ -53,10 +67,23 @@ fn start(mut wake_ups: UnboundedReceiver<()>, cx: &mut App) -> Result<()> {
     let window = cx.open_window(options, |window, cx| {
         cx.new(|cx| Launcher::new(library, window, cx))
     });
+    if !std::env::args().any(|argument| argument == IN_BACKGROUND) {
+        system::send(Event::Toggle);
+    }
     cx.spawn(async move |cx| {
         let window = window.await?;
-        while wake_ups.next().await.is_some() {
-            window.update(cx, |launcher, window, cx| launcher.toggle(window, cx))?;
+        while let Some(event) = events.next().await {
+            match event {
+                Event::Toggle => {
+                    window.update(cx, |launcher, window, cx| launcher.toggle(window, cx))?;
+                }
+                Event::TrayMenu => cx.update(tray_menu::open),
+                Event::Recorded(shortcut) => cx.update(|cx| {
+                    Settings::change(cx, |settings| {
+                        settings.shortcut = shortcut.unwrap_or(settings.shortcut);
+                    });
+                }),
+            }
         }
         anyhow::Ok(())
     })

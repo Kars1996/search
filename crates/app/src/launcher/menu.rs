@@ -1,22 +1,16 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use gpui::{
-    Context, Div, FontWeight, MouseButton, MouseDownEvent, Point, SharedString, Window, div,
-    prelude::*, px, rgb, rgba,
-};
-use marker_engine::{Kind, Sort};
+use gpui::{Context, Div, Point, SharedString, Window, prelude::*};
+use marker_engine::{Kind, Place, Sort};
 
-use crate::assets;
-use crate::theme;
+use crate::parts;
+use crate::settings::Settings;
 
 use super::filters::{SIZES, SORTS, TIMES, Time};
 use super::layout::{Layout, Rect};
-use super::parts::colored_icon;
 use super::{Launcher, Mode};
 
-const ITEM_HEIGHT: f32 = 44.;
-const ROOM: f32 = 7.;
 /// The least space between a menu and the edge of the panel or the screen.
 const MARGIN: f32 = 8.;
 
@@ -38,6 +32,7 @@ enum Choice {
     Reveal,
     CopyPath,
     SearchIn(PathBuf),
+    Rule(PathBuf, Place),
 }
 
 struct Item {
@@ -96,6 +91,13 @@ impl Launcher {
                         choice: Choice::SearchIn(folder.into()),
                     });
                 }
+                if let Some(file) = file
+                    && self.found.index.read().kind(file.id) == Kind::Folder
+                {
+                    let rule = |place| Choice::Rule(file.path.clone(), place);
+                    items.push(item("Show this folder last", false, rule(Place::Last)));
+                    items.push(item("Skip this folder", false, rule(Place::Skip)));
+                }
                 items
             }
         }
@@ -111,6 +113,10 @@ impl Launcher {
             Choice::Reveal => self.reveal_picked(window, cx),
             Choice::CopyPath => self.copy_picked(cx),
             Choice::SearchIn(folder) => self.search_in(folder, window, cx),
+            Choice::Rule(folder, place) => {
+                Settings::change(cx, |settings| settings.set_folder_rule(&folder, place));
+                self.say("You can change this in Settings", cx);
+            }
         }
     }
 
@@ -135,7 +141,7 @@ impl Launcher {
                 (left, top, 210.)
             }
         };
-        let height = items.len() as f32 * ITEM_HEIGHT + 2. * ROOM;
+        let height = parts::menu_height(items.len());
         // The window is only as large as the panel, and as the screen for the pill.
         let around = if self.mode == Mode::Panel {
             layout.frame
@@ -152,41 +158,12 @@ impl Launcher {
             height,
         );
         let items = items.into_iter().enumerate().map(|(row, item)| {
-            div()
-                .id(("item", row))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .h(px(ITEM_HEIGHT))
-                .px(px(14.))
-                .rounded(px(16.))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgba(theme::EDGE)))
-                .child(div().flex_1().min_w_0().truncate().child(item.name))
-                .when(item.is_on, |this| {
-                    this.child(colored_icon(assets::CHECK, 12., rgb(theme::INK)))
-                })
-                .on_click(cx.listener(move |launcher, _, window, cx| {
+            parts::menu_item(("item", row), item.name, item.is_on).on_click(cx.listener(
+                move |launcher, _, window, cx| {
                     launcher.choose(item.choice.clone(), window, cx);
-                }))
+                },
+            ))
         });
-        Some(
-            place
-                .place(div())
-                .occlude()
-                .p(px(ROOM - 1.))
-                .rounded(px(22.))
-                .border_1()
-                .border_color(rgba(theme::EDGE))
-                .bg(rgb(theme::MENU))
-                .shadow_lg()
-                .opacity(shown)
-                .text_size(px(16.))
-                .font_weight(FontWeight::MEDIUM)
-                .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                })
-                .children(items),
-        )
+        Some(place.place(parts::menu(items)).shadow_lg().opacity(shown))
     }
 }

@@ -12,13 +12,14 @@ use marker_engine::Kind;
 
 use crate::assets;
 use crate::format;
+use crate::parts::colored_icon;
 use crate::previews::{Place, Preview, TEXT_LINES};
 use crate::theme;
 
 use super::Launcher;
 use super::layout::{Layout, PADDING, PICKED_HEIGHT, ROW_HEIGHT, Rect};
 use super::list::File;
-use super::parts::{colored_icon, picture_in};
+use super::parts::picture_in;
 
 const BUTTON_HEIGHT: f32 = 44.;
 const TEXT_LINE: f32 = 19.;

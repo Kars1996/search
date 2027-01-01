@@ -10,12 +10,13 @@ use marker_engine::{Id, Kind, Sort, highlights};
 
 use crate::assets;
 use crate::format;
+use crate::parts::colored_icon;
 use crate::previews::{Place, Preview};
 use crate::theme;
 
 use super::layout::{KNOB_HEIGHT, Layout, PANEL_ROW_HEIGHT, ROW_HEIGHT, Rect, knob_part};
 use super::menu::Menu;
-use super::parts::{colored_icon, mark, picture_in};
+use super::parts::{mark, picture_in};
 use super::scroll::Scroll;
 use super::{Hold, Launcher, MOST_ROWS, Mode};
 
