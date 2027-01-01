@@ -8,6 +8,7 @@ use crate::Kind;
 use crate::fold::{fold, fold_into};
 use crate::folder::wide_path;
 use crate::journal::Position;
+use crate::rules::{Place, Rule, Rules};
 use crate::scan::Batch;
 
 /// The place of a file or folder in the index.
@@ -35,13 +36,14 @@ pub struct Index {
     pub(crate) modified: Vec<u32>,
     pub(crate) kinds: Vec<Kind>,
     /// True for what Windows and apps keep for themselves. Your own files come before these.
+    pub(crate) hidden: Vec<bool>,
     pub(crate) background: Vec<bool>,
     /// True for what was removed from the drive.
     pub(crate) gone: Vec<bool>,
     /// The drives or folders that were read. They have the first ids, in the same order.
     pub(crate) roots: Vec<Root>,
-    /// The folded names of the folders that are left out.
-    pub(crate) skip: Vec<Vec<u8>>,
+    /// The rules that the drives were read with.
+    pub(crate) rules: Rules,
 }
 
 pub(crate) struct Root {
@@ -61,27 +63,64 @@ impl Root {
 }
 
 impl Index {
-    pub(crate) fn new(roots: Vec<Root>, skip: Vec<Vec<u8>>) -> Index {
+    pub(crate) fn new(roots: Vec<Root>, rules: Rules) -> Index {
         Index {
             starts: vec![0],
             roots,
-            skip,
+            rules,
             ..Index::default()
         }
     }
 
-    /// Whether this index is of these folders and leaves out the same names.
-    pub fn is_of(&self, roots: &[PathBuf], skip: &[&str]) -> bool {
-        let has_roots = self.roots.len() == roots.len()
+    /// Whether this index is of these folders and has these rules.
+    pub fn is_of(&self, roots: &[PathBuf], rules: &[Rule]) -> bool {
+        self.has_roots(roots) && self.rules.list() == rules
+    }
+
+    pub fn has_roots(&self, roots: &[PathBuf]) -> bool {
+        self.roots.len() == roots.len()
             && (0..)
                 .zip(roots)
-                .all(|(id, root)| wide_path(&self.path(id)) == wide_path(root));
-        has_roots
-            && self
-                .skip
-                .iter()
-                .map(Vec::as_slice)
-                .eq(skip.iter().map(|name| fold(name)))
+                .all(|(id, root)| wide_path(&self.path(id)) == wide_path(root))
+    }
+
+    /// Goes over to other rules. When those show a folder that was skipped, only a new scan can
+    /// find what is in it, so this changes nothing and returns false.
+    pub fn set_rules(&mut self, rules: &[Rule]) -> bool {
+        let rules = Rules::new(rules);
+        if !self.rules.cover(&rules) {
+            return false;
+        }
+        // A parent has a lower id, so it is done before what is inside it.
+        for id in self.roots.len()..self.len() {
+            let parent = self.parents[id];
+            if self.gone[parent as usize] {
+                self.gone[id] = true;
+                continue;
+            }
+            let place = if self.kinds[id] == Kind::Folder {
+                rules.place_of(&self.folded[self.range(id as Id)], || {
+                    let around = self.path(parent).display().to_string();
+                    fold(around.trim_end_matches('\\'))
+                })
+            } else {
+                None
+            };
+            self.gone[id] |= place == Some(Place::Skip);
+            self.background[id] = match place {
+                Some(place) => place == Place::Last,
+                None => self.background[parent as usize] || self.hidden[id],
+            };
+        }
+        self.forget_gone_folders();
+        self.rules = rules;
+        true
+    }
+
+    pub(crate) fn forget_gone_folders(&mut self) {
+        for root in &mut self.roots {
+            root.folders.retain(|_, id| !self.gone[*id as usize]);
+        }
     }
 
     /// Whether every drive keeps a journal. Without one, only a new scan finds what changed.
@@ -120,6 +159,7 @@ impl Index {
                 self.sizes.push(entry.size);
                 self.modified.push(entry.modified);
                 self.kinds.push(entry.kind);
+                self.hidden.push(entry.hidden);
                 self.background.push(entry.background);
                 self.gone.push(parent_gone);
             }
@@ -141,6 +181,7 @@ impl Index {
         grow(&mut self.sizes, count);
         grow(&mut self.modified, count);
         grow(&mut self.kinds, count);
+        grow(&mut self.hidden, count);
         grow(&mut self.background, count);
         grow(&mut self.gone, count);
     }
@@ -152,6 +193,13 @@ impl Index {
     /// Whether a file was removed after it was found.
     pub fn is_gone(&self, id: Id) -> bool {
         self.gone[id as usize]
+    }
+
+    /// Whether a quarter of the places belong to removed files. Saving the index and loading it
+    /// again leaves those out.
+    pub fn is_worn(&self) -> bool {
+        let gone = self.gone.iter().filter(|is_gone| **is_gone).count();
+        gone * 4 > self.len()
     }
 
     pub fn is_empty(&self) -> bool {

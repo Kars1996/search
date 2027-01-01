@@ -68,7 +68,7 @@ impl Index {
         }
 
         let known = self.entries_of(&changed);
-        let scan = Scan::new(&self.skip, self.len() as Id);
+        let scan = Scan::new(&self.rules, self.len() as Id);
         let found = Mutex::new((Vec::new(), Vec::new()));
         rayon::scope(|scope| {
             for (id, root) in &changed {
@@ -79,7 +79,6 @@ impl Index {
                         id: *id,
                         root: *root,
                         path: wide_path(&self.path(*id)),
-                        is_root: self.parent(*id).is_none(),
                         background: self.background[*id as usize],
                     };
                     let mut listing = Listing::default();
@@ -175,9 +174,7 @@ impl Index {
                     self.gone[id] = true;
                 }
             }
-            for root in &mut self.roots {
-                root.folders.retain(|_, id| !self.gone[*id as usize]);
-            }
+            self.forget_gone_folders();
         }
         self.append(changes.added);
         for (root, position) in self.roots.iter_mut().zip(changes.positions) {

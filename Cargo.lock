@@ -2594,6 +2594,8 @@ dependencies = [
  "marker-engine",
  "raw-window-handle",
  "rayon",
+ "serde",
+ "serde_json",
  "unicode-segmentation",
  "windows 0.62.2",
 ]
@@ -2604,6 +2606,7 @@ version = "0.1.0"
 dependencies = [
  "memchr",
  "rayon",
+ "serde",
  "tempfile",
  "windows-sys 0.101.0",
 ]
