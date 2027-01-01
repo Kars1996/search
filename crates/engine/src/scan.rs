@@ -32,6 +32,9 @@ const IS_LINK: u32 = 0x2000_0000;
 /// Folders at the top of a drive that belong to Windows or to installed apps.
 const SYSTEM_FOLDERS: [&[u8]; 3] = [b"windows", b"program files", b"program files (x86)"];
 
+/// Where apps keep their files inside your own folder.
+const APP_FOLDER: &[u8] = b"appdata";
+
 /// What one folder contains. Its entries take the ids from `first` on, in order.
 struct Batch {
     first: Id,
@@ -139,6 +142,7 @@ impl<'scope> Scan<'scope> {
             let background = folder.background
                 || found.attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
                 || folded.starts_with(b".")
+                || is_folder && folded == APP_FOLDER
                 || folder.is_root && is_folder && SYSTEM_FOLDERS.contains(&folded.as_slice());
             if is_folder && !found.is_link {
                 folders_inside.push((entries.len() as Id, found.name.to_vec(), background));
