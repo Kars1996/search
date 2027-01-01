@@ -147,6 +147,12 @@ fn the_best_match_comes_first() {
 }
 
 #[test]
+fn files_of_apps_come_after_yours() {
+    let files = ["old main.rs", r"AppData\Local\main.rs"];
+    assert_eq!(search(&files, text("main")), ["old main.rs", "main.rs"]);
+}
+
+#[test]
 fn sorts_by_date_name_and_size() {
     let sorted = |sort| {
         let query = Query {
