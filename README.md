@@ -26,6 +26,12 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+`crates/engine` reads the drive and searches it, and `crates/app` is the program around it. To time the engine on your own drive:
+
+```powershell
+cargo run --release -p marker-engine --example measure -- C:\
+```
+
 ## Security
 
 Report problems in private, as [SECURITY.md](SECURITY.md) says. Every pull request is checked for known vulnerabilities in the crates, their licences, unsafe workflow settings and common mistakes in the code.
