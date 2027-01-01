@@ -81,12 +81,12 @@ impl Launcher {
                     item("Copy path", false, Choice::CopyPath),
                 ];
                 let file = self.file(self.picked);
-                let folder = file
-                    .as_ref()
-                    .and_then(|file| match self.found.index.kind(file.id) {
-                        Kind::Folder => Some(file.path.as_path()),
-                        _ => file.path.parent(),
-                    });
+                let folder =
+                    file.as_ref()
+                        .and_then(|file| match self.found.index.read().kind(file.id) {
+                            Kind::Folder => Some(file.path.as_path()),
+                            _ => file.path.parent(),
+                        });
                 if let Some((folder, name)) =
                     folder.and_then(|folder| Some((folder, folder.file_name()?)))
                 {
