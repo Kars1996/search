@@ -8,12 +8,13 @@ use gpui::{
 };
 
 use crate::assets;
+use crate::parts::{icon, round};
+use crate::settings_window;
 use crate::theme;
 
 use super::filters::{KINDS, SIZES, SORTS, TIMES, name_of};
 use super::layout::Layout;
 use super::menu::Menu;
-use super::parts::{icon, round};
 use super::{Hold, Launcher};
 
 const HANDLE_HEIGHT: f32 = 132.;
@@ -72,6 +73,11 @@ impl Launcher {
                     .top(px(24.))
                     .occlude()
                     .flex()
+                    .child(window_button(
+                        assets::SETTINGS,
+                        |_, _, cx| settings_window::open(cx),
+                        cx,
+                    ))
                     .child(window_button(assets::SHRINK, Launcher::shrink, cx))
                     .child(window_button(assets::FILL, Launcher::toggle_full, cx))
                     .child(window_button(assets::CLOSE, Launcher::close, cx)),
@@ -145,6 +151,6 @@ fn window_button(
 ) -> Stateful<Div> {
     round(44.)
         .id(path)
-        .child(icon(path, 12.))
+        .child(icon(path, if path == assets::SETTINGS { 18. } else { 12. }))
         .on_click(cx.listener(move |launcher, _, window, cx| run(launcher, window, cx)))
 }

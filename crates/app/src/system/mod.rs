@@ -1,5 +1,9 @@
 //! What Marker asks of Windows that GPUI has no call for.
 
+pub mod shortcut;
+pub mod startup;
+pub mod tray;
+
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -8,8 +12,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{Bounds, Result, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE,
-    WAIT_OBJECT_0, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, POINT, RECT, SIZE, WAIT_OBJECT_0,
 };
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_TRANSITIONS_FORCEDISABLED,
@@ -27,27 +30,20 @@ use windows::Win32::Storage::EnhancedStorage::{
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_SPACE,
-};
 use windows::Win32::UI::Shell::{
     IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetCursorPos, GetMessageW, GetWindowRect, HC_ACTION, HWND_NOTOPMOST,
-    HWND_TOPMOST, KBDLLHOOKSTRUCT, MSG, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos,
-    SetWindowsHookExW, ShowWindow, SystemParametersInfoW, WH_KEYBOARD_LL, WM_KEYDOWN,
-    WM_SYSKEYDOWN,
+    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST, MSG,
+    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow, SystemParametersInfoW,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, w};
 
+pub use shortcut::Shortcut;
+
 /// The value of `DRIVE_FIXED`, which the `windows` crate keeps in another module.
 const DRIVE_FIXED: u32 = 3;
-
-/// A key that no keyboard has and no program uses.
-const UNUSED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
 
 /// Every drive inside the computer, such as `C:\`.
 pub fn drives() -> Vec<PathBuf> {
@@ -78,7 +74,7 @@ pub fn shows_animations() -> bool {
     read.is_err() || shows.as_bool()
 }
 
-/// The window Marker draws in. It covers the screen and is see-through around the pill.
+/// A window without anything that Windows draws. What Marker leaves empty is see-through.
 #[derive(Clone, Copy)]
 pub struct Overlay(HWND);
 
@@ -126,28 +122,37 @@ impl Overlay {
     /// Covers the screen the mouse is on, without the taskbar.
     pub fn show(self) {
         self.keep_all();
-        let mut mouse = POINT::default();
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..MONITORINFO::default()
-        };
-        // SAFETY: both structs live past the calls, and `cbSize` is set as the call wants.
-        unsafe {
-            let _ = GetCursorPos(&mut mouse);
-            let monitor = MonitorFromPoint(mouse, MONITOR_DEFAULTTONEAREST);
-            if GetMonitorInfoW(monitor, &mut info).as_bool() {
-                let area = info.rcWork;
-                let _ = SetWindowPos(
-                    self.0,
-                    Some(HWND_TOPMOST),
-                    area.left,
-                    area.top,
-                    area.right - area.left,
-                    area.bottom - area.top,
-                    SWP_SHOWWINDOW,
-                );
-            }
+        if let Some((_, screen)) = mouse_and_screen() {
+            self.place(screen.left, screen.top, Some(screen));
         }
+    }
+
+    /// Shows a menu above the mouse, like the other icons next to the clock do.
+    pub fn show_at_mouse(self) {
+        let mut frame = RECT::default();
+        // SAFETY: `frame` lives past the call.
+        let _ = unsafe { GetWindowRect(self.0, &mut frame) };
+        let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+        if let Some((mouse, screen)) = mouse_and_screen() {
+            let left = mouse.x.min(screen.right - width).max(screen.left);
+            let top = (mouse.y.min(screen.bottom) - height).max(screen.top);
+            self.place(left, top, None);
+        }
+    }
+
+    /// Shows the window above all others. Without a size it keeps its own.
+    fn place(self, left: i32, top: i32, size: Option<RECT>) {
+        let (width, height, flags) = match size {
+            Some(size) => (
+                size.right - size.left,
+                size.bottom - size.top,
+                SWP_SHOWWINDOW,
+            ),
+            None => (0, 0, SWP_SHOWWINDOW | SWP_NOSIZE),
+        };
+        // SAFETY: the call only moves and shows this window.
+        let _ =
+            unsafe { SetWindowPos(self.0, Some(HWND_TOPMOST), left, top, width, height, flags) };
     }
 
     /// Keeps only the part that shows the panel, in dots from the top left of the window. Clicks
@@ -186,98 +191,81 @@ impl Overlay {
     }
 }
 
-static WAKE: OnceLock<UnboundedSender<()>> = OnceLock::new();
+/// Where the mouse is, and the screen it is on without the taskbar.
+fn mouse_and_screen() -> Option<(POINT, RECT)> {
+    let mut mouse = POINT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..MONITORINFO::default()
+    };
+    // SAFETY: both structs live past the calls, and `cbSize` is set as the call wants.
+    unsafe {
+        GetCursorPos(&mut mouse).ok()?;
+        let monitor = MonitorFromPoint(mouse, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info)
+            .as_bool()
+            .then_some((mouse, info.rcWork))
+    }
+}
 
-/// Tells when to open, for the shortcut and for a second start of the program.
-///
+/// What happens outside Marker's own windows.
+pub enum Event {
+    /// The shortcut, a click on the tray icon, or a second start of the program.
+    Toggle,
+    TrayMenu,
+    /// The new shortcut, or nothing when Escape was pressed.
+    Recorded(Option<Shortcut>),
+}
+
+static EVENTS: OnceLock<UnboundedSender<Event>> = OnceLock::new();
+
+pub fn send(event: Event) {
+    if let Some(events) = EVENTS.get() {
+        let _ = events.unbounded_send(event);
+    }
+}
+
 /// Returns nothing when Marker already runs. That copy has then been told to open.
-pub fn wake_ups() -> Result<Option<UnboundedReceiver<()>>> {
+pub fn events() -> Result<Option<UnboundedReceiver<Event>>> {
     // SAFETY: the name ends in a null. `GetLastError` has to come right after the call.
-    let (event, runs_already) = unsafe {
-        let event = CreateEventW(None, false, false, w!("Local\\Marker.Open"))?;
-        (event, GetLastError() == ERROR_ALREADY_EXISTS)
+    let (wake_up, runs_already) = unsafe {
+        let wake_up = CreateEventW(None, false, false, w!("Local\\Marker.Open"))?;
+        (wake_up, GetLastError() == ERROR_ALREADY_EXISTS)
     };
     if runs_already {
         // SAFETY: the handle is open until the second call.
         unsafe {
-            SetEvent(event)?;
-            CloseHandle(event)?;
+            SetEvent(wake_up)?;
+            CloseHandle(wake_up)?;
         }
         return Ok(None);
     }
 
     let (sender, receiver) = unbounded();
-    let _ = WAKE.set(sender);
-    let event = event.0 as usize;
+    let _ = EVENTS.set(sender);
+    let wake_up = wake_up.0 as usize;
     std::thread::spawn(move || {
-        let event = windows::Win32::Foundation::HANDLE(event as *mut _);
+        let wake_up = HANDLE(wake_up as *mut _);
         // SAFETY: nothing closes the handle while the program runs.
-        while unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0 {
-            wake();
+        while unsafe { WaitForSingleObject(wake_up, INFINITE) } == WAIT_OBJECT_0 {
+            send(Event::Toggle);
         }
     });
-    std::thread::spawn(listen_for_shortcut);
-    Ok(Some(receiver))
-}
-
-fn wake() {
-    if let Some(sender) = WAKE.get() {
-        let _ = sender.unbounded_send(());
-    }
-}
-
-/// Windows keeps Win+Space for itself, so `RegisterHotKey` refuses it and only a hook sees it.
-fn listen_for_shortcut() {
-    // SAFETY: `on_key` has the signature the hook needs, and this thread reads messages for as
-    // long as the hook lives.
-    unsafe {
-        if SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), None, 0).is_err() {
-            return;
+    std::thread::spawn(|| {
+        for result in [shortcut::listen(), tray::show()] {
+            if let Err(error) = result {
+                eprintln!("Marker can't use the shortcut or the tray: {error}");
+            }
         }
         let mut message = MSG::default();
-        while GetMessageW(&mut message, None, 0, 0).as_bool() {}
-    }
-}
-
-/// Runs for each key press in Windows. It looks for Win+Space, keeps nothing and passes every
-/// other key on.
-unsafe extern "system" fn on_key(code: i32, message: WPARAM, details: LPARAM) -> LRESULT {
-    // SAFETY: with this code Windows passes a pointer to the details of the key.
-    let is_space = code == HC_ACTION as i32
-        && unsafe { (*(details.0 as *const KBDLLHOOKSTRUCT)).vkCode } == u32::from(VK_SPACE.0);
-    if is_space && only_win_is_down() {
-        if matches!(message.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
-            press_unused_key();
-            wake();
+        // SAFETY: `message` lives past the calls. Both the hook and the icon need this loop.
+        unsafe {
+            while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                DispatchMessageW(&message);
+            }
         }
-        return LRESULT(1);
-    }
-    // SAFETY: these are the values Windows passed in.
-    unsafe { CallNextHookEx(None, code, message, details) }
-}
-
-fn only_win_is_down() -> bool {
-    // SAFETY: the call only reads the state of a key. The top bit says it is down.
-    let is_down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0.into()) } < 0;
-    (is_down(VK_LWIN) || is_down(VK_RWIN))
-        && ![VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().any(is_down)
-}
-
-/// Windows opens Start when Win goes up and it has seen no other key. It doesn't see the space.
-fn press_unused_key() {
-    let key = |flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: UNUSED_KEY,
-                dwFlags: flags,
-                ..KEYBDINPUT::default()
-            },
-        },
-    };
-    let press = [key(Default::default()), key(KEYEVENTF_KEYUP)];
-    // SAFETY: both items are complete keyboard inputs of the size that is passed.
-    unsafe { SendInput(&press, size_of::<INPUT>() as i32) };
+    });
+    Ok(Some(receiver))
 }
 
 /// A picture with four bytes for each dot: blue, green, red and alpha.

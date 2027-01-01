@@ -23,6 +23,7 @@ pub const CONTROL: u32 = 0x303036;
 pub const CONTROL_HOVER: u32 = 0x3b3b42;
 pub const SOLID_HOVER: u32 = 0xffffff;
 pub const CHIP: u32 = 0x2a2a2e;
+pub const CAP_EDGE: u32 = 0xa2a8b4;
 pub const KNOB: u32 = 0x3a3a41;
 
 /// The colour that lies `part` of the way from one `0xRRGGBB` to another.

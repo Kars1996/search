@@ -10,11 +10,9 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::future::select;
 use gpui::{App, AppContext, AsyncApp, Entity, WeakEntity};
-use marker_engine::{Changes, Index, LostTrack, scan};
+use marker_engine::{Index, Place, Rule, scan};
 
-use crate::system::drives;
-
-const SKIPPED_FOLDERS: [&str; 3] = ["node_modules", ".git", "$recycle.bin"];
+use crate::settings::{self, Settings};
 
 /// How often to look for changes while you look at the list, and while you don't.
 const WATCHED: Duration = Duration::from_secs(1);
@@ -43,17 +41,43 @@ impl Files {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    fn apply(&self, changes: Changes) {
+    fn change<T>(&self, change: impl FnOnce(&mut Index) -> T) -> T {
         // A waiting writer holds up new readers, and one of those draws the window. So this only
         // takes the lock when no search has it.
         loop {
             if let Ok(mut index) = self.0.try_write() {
-                index.apply(changes);
-                return;
+                return change(&mut index);
             }
             thread::sleep(Duration::from_millis(2));
         }
     }
+}
+
+/// Which folders the list should have.
+#[derive(Clone)]
+struct Wanted {
+    drives: Vec<PathBuf>,
+    rules: Vec<Rule>,
+}
+
+impl Wanted {
+    fn now(cx: &App) -> Wanted {
+        let settings = Settings::get(cx);
+        let mut rules = settings.rules.clone();
+        rules.push(Rule::new("$Recycle.Bin", Place::Skip));
+        Wanted {
+            drives: settings.drives(),
+            rules,
+        }
+    }
+}
+
+enum Outcome {
+    Same,
+    Changed,
+    /// The settings or the drives are different, so everything has to be read.
+    Outdated,
+    Lost,
 }
 
 /// The list of files, and whether everything is being read.
@@ -73,6 +97,10 @@ impl Library {
             cx.spawn(async move |library, cx| {
                 // It only fails when the library is gone, and then there is nothing to follow.
                 let _ = follow(library, hurried, cx).await;
+            })
+            .detach();
+            cx.observe_global::<Settings>(|library: &mut Library, _| {
+                let _ = library.hurry.unbounded_send(());
             })
             .detach();
             cx.on_app_quit(|library, _| {
@@ -122,12 +150,13 @@ async fn follow(
     mut hurried: UnboundedReceiver<()>,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
+    let wanted = cx.update(|cx| Wanted::now(cx));
     let saved = cx.background_spawn(async { load() }).await;
     let mut is_lost = saved.as_ref().is_none_or(|index| !index.has_journals());
     let has_saved = saved.is_some();
     let first = match saved {
         Some(index) => index,
-        None => cx.background_spawn(async { read_home() }).await,
+        None => cx.background_spawn(async { read_home(wanted.rules) }).await,
     };
     library.update(cx, |library, cx| {
         library.saved = has_saved.then(|| first.journal_read());
@@ -139,24 +168,27 @@ async fn follow(
     let mut last_read: Option<Instant> = None;
     loop {
         let files = library.read_with(cx, |library, _| library.files.clone())?;
-        if !is_lost {
-            let caught_up = {
-                let files = files.clone();
-                cx.background_spawn(async move { catch_up(&files) }).await
-            };
-            match caught_up {
-                Ok(true) => library.update(cx, |_, cx| cx.notify())?,
-                Ok(false) => {}
-                Err(LostTrack) => is_lost = true,
-            }
+        let wanted = cx.update(|cx| Wanted::now(cx));
+        let outcome = {
+            let (files, wanted) = (files.clone(), wanted.clone());
+            cx.background_spawn(async move { catch_up(&files, &wanted) })
+                .await
+        };
+        match outcome {
+            Outcome::Same => {}
+            Outcome::Changed => library.update(cx, |_, cx| cx.notify())?,
+            Outcome::Outdated => last_read = None,
+            Outcome::Lost => is_lost = true,
         }
-        if is_lost && last_read.is_none_or(|last| last.elapsed() > BETWEEN_READS) {
+        let is_outdated = matches!(outcome, Outcome::Outdated);
+        let may_read = last_read.is_none_or(|last| last.elapsed() > BETWEEN_READS);
+        if is_outdated || is_lost && may_read {
             library.update(cx, |library, cx| {
                 library.is_reading = true;
                 cx.notify();
             })?;
             let index = cx
-                .background_spawn(async { read_folders(&drives(), &SKIPPED_FOLDERS) })
+                .background_spawn(async move { read_folders(&wanted.drives, &wanted.rules) })
                 .await;
             last_read = Some(Instant::now());
             is_lost = false;
@@ -175,14 +207,23 @@ async fn follow(
             saved == 0 || read.abs_diff(saved) > SAVE_AFTER
         });
         if is_due {
-            let read = cx
+            let (read, smaller) = cx
                 .background_spawn(async move {
                     let index = files.read();
-                    report(save(&index));
-                    index.journal_read()
+                    let saved = save(&index);
+                    let may_shrink = saved.is_ok() && index.is_worn();
+                    report(saved);
+                    let smaller = may_shrink.then(load).flatten();
+                    (index.journal_read(), smaller)
                 })
                 .await;
-            library.update(cx, |library, _| library.saved = Some(read))?;
+            library.update(cx, |library, cx| {
+                library.saved = Some(read);
+                if let Some(smaller) = smaller {
+                    library.files = Files::new(smaller);
+                    cx.notify();
+                }
+            })?;
         }
 
         let is_watched = library.read_with(cx, |library, _| library.is_watched)?;
@@ -192,58 +233,61 @@ async fn follow(
     }
 }
 
-/// Takes in what changed, and tells whether any file is different.
-fn catch_up(files: &Files) -> Result<bool, LostTrack> {
-    let changes = {
+/// Takes in the rules and what changed on the drives.
+fn catch_up(files: &Files, wanted: &Wanted) -> Outcome {
+    let (has_drives, has_rules) = {
         let index = files.read();
-        if !index.is_of(&drives(), &SKIPPED_FOLDERS) {
-            return Err(LostTrack);
-        }
-        index.changes()?
+        (
+            index.has_roots(&wanted.drives),
+            index.is_of(&wanted.drives, &wanted.rules),
+        )
     };
-    let is_different = !changes.is_empty();
-    files.apply(changes);
-    Ok(is_different)
+    if !has_drives || !has_rules && !files.change(|index| index.set_rules(&wanted.rules)) {
+        return Outcome::Outdated;
+    }
+    let Ok(changes) = files.read().changes() else {
+        return Outcome::Lost;
+    };
+    let is_same = has_rules && changes.is_empty();
+    files.change(|index| index.apply(changes));
+    if is_same {
+        Outcome::Same
+    } else {
+        Outcome::Changed
+    }
 }
 
 /// Reads your own folder, to have something to show before everything is read. AppData is most of
 /// that folder and none of what you made, so it waits.
-fn read_home() -> Index {
+fn read_home(mut rules: Vec<Rule>) -> Index {
     let home: Vec<PathBuf> = std::env::home_dir().into_iter().collect();
-    let mut skip = SKIPPED_FOLDERS.to_vec();
-    skip.push("AppData");
-    read_folders(&home, &skip)
+    rules.insert(0, Rule::new("AppData", Place::Skip));
+    read_folders(&home, &rules)
 }
 
 /// Uses half of the cores, so that searches and other programs keep theirs.
-fn read_folders(roots: &[PathBuf], skip: &[&str]) -> Index {
+fn read_folders(roots: &[PathBuf], rules: &[Rule]) -> Index {
     let cores = thread::available_parallelism().map_or(2, usize::from);
     match rayon::ThreadPoolBuilder::new()
         .num_threads(cores.div_ceil(2))
         .build()
     {
-        Ok(pool) => pool.install(|| scan(roots, skip)),
-        Err(_) => scan(roots, skip),
+        Ok(pool) => pool.install(|| scan(roots, rules)),
+        Err(_) => scan(roots, rules),
     }
 }
 
 fn saved_list() -> io::Result<PathBuf> {
-    let folder = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
-    Ok(PathBuf::from(folder).join("Marker").join("files.index"))
+    Ok(settings::folder()?.join("files.index"))
 }
 
-/// The saved list, unless it is of other drives or damaged. Then a new one takes its place.
 fn load() -> Option<Index> {
-    let index = Index::load(&saved_list().ok()?).ok()?;
-    index.is_of(&drives(), &SKIPPED_FOLDERS).then_some(index)
+    Index::load(&saved_list().ok()?).ok()
 }
 
 fn save(index: &Index) -> io::Result<()> {
-    let path = saved_list()?;
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    index.save(&path)
+    fs::create_dir_all(settings::folder()?)?;
+    index.save(&saved_list()?)
 }
 
 /// Without a saved list only the next start is slower, so Marker goes on.

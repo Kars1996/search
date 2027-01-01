@@ -195,7 +195,7 @@ impl Layout {
     }
 
     fn panel_field(self) -> Rect {
-        let rest = 3. * (DROPDOWN_WIDTH + GAP) + 176.;
+        let rest = 3. * (DROPDOWN_WIDTH + GAP) + 220.;
         Rect::new(24., 20., (self.frame.width - rest).min(560.), 52.)
     }
 

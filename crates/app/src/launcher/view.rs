@@ -9,13 +9,18 @@ use gpui::{
 use crate::assets;
 use crate::format;
 use crate::motion::{MOVE, Motion, OUT};
+use crate::parts::{icon, round};
+use crate::settings_window;
 use crate::theme;
 
 use super::filters::{Filters, KINDS};
 use super::layout::{FIELD_HEIGHT, Layout, PADDING, PICKED_HEIGHT, ROW_HEIGHT, Rect, knob_part};
-use super::parts::{icon, reading_line, round, toast};
+use super::parts::{reading_line, toast};
 use super::scroll::Scroll;
-use super::{CONTEXT, Close, CopyPath, Grow, Hold, Launcher, MOST_ROWS, Mode, Open, Quit, Reveal};
+use super::{
+    CONTEXT, Close, CopyPath, Grow, Hold, Launcher, MOST_ROWS, Mode, Open, Quit, Reveal,
+    ShowSettings,
+};
 
 const PICK: Duration = Duration::from_millis(180);
 const GROW: Duration = Duration::from_millis(260);
@@ -357,6 +362,7 @@ impl Render for Launcher {
                 launcher.step_back(window, cx);
             }))
             .on_action(cx.listener(Launcher::leave_folder))
+            .on_action(|_: &ShowSettings, _, cx| settings_window::open(cx))
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_mouse_down(
                 MouseButton::Left,
