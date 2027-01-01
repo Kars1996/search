@@ -3,7 +3,11 @@
 pub fn fold_into(name: &[u8], folded: &mut Vec<u8>) {
     let start = folded.len();
     folded.extend_from_slice(name);
-    let copy = &mut folded[start..];
+    fold_copy(name, &mut folded[start..]);
+}
+
+/// Lowercases `copy`, which holds the same bytes as `name`.
+pub fn fold_copy(name: &[u8], copy: &mut [u8]) {
     if name.is_ascii() {
         copy.make_ascii_lowercase();
         return;
