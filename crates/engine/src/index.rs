@@ -1,7 +1,10 @@
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use rayon::prelude::*;
 
 use crate::Kind;
+use crate::fold::fold;
 
 /// The place of a file or folder in the index.
 pub type Id = u32;
@@ -76,6 +79,17 @@ impl Index {
     /// The folder of a file, then the folder of that one, up to the drive.
     pub(crate) fn ancestors(&self, id: Id) -> impl Iterator<Item = Id> + '_ {
         std::iter::successors(self.parent(id), |parent| self.parent(*parent))
+    }
+
+    /// The folder with this path, if it is in the index.
+    pub fn folder(&self, path: &Path) -> Option<Id> {
+        let is_same = |id: Id| self.path(id).as_os_str().eq_ignore_ascii_case(path);
+        let name = fold(&path.file_name().unwrap_or_default().to_string_lossy());
+        (0..self.len() as Id).into_par_iter().find_any(|id| {
+            self.kind(*id) == Kind::Folder
+                && (self.folded_name(*id) == name || self.parent(*id).is_none())
+                && is_same(*id)
+        })
     }
 
     pub fn path(&self, id: Id) -> PathBuf {

@@ -23,9 +23,14 @@ pub enum Sort {
 pub struct Query {
     /// Words in any order. Each one is part of the path, and at least one is part of the name.
     pub text: String,
+    /// Any file when there is none. Folders are only found when this asks for them.
     pub kind: Option<Kind>,
     /// Only files somewhere below this folder.
     pub folder: Option<Id>,
+    /// Only files that changed at this time or later, in seconds since 1970.
+    pub since: Option<u32>,
+    /// Only files of at least this many bytes.
+    pub at_least: u64,
     pub sort: Sort,
 }
 
@@ -62,7 +67,7 @@ fn by_key(ids: &[Id], key: impl Fn(Id) -> u64 + Sync) -> Vec<Id> {
 }
 
 impl Index {
-    /// Every file that matches, in order. Folders only count as part of a path.
+    /// Every file that matches, in order.
     pub fn search(&self, query: &Query) -> Vec<Id> {
         let words = words(&query.text);
         let finders: Vec<Finder> = words.iter().map(Finder::new).collect();
@@ -107,8 +112,15 @@ impl Index {
 
     fn fits(&self, id: Id, query: &Query, finders: &[Finder]) -> bool {
         let kind = self.kind(id);
-        kind != Kind::Folder
-            && query.kind.is_none_or(|wanted| wanted == kind)
+        let is_wanted = match query.kind {
+            None => kind != Kind::Folder,
+            // A drive or start folder has a whole path as its name.
+            Some(Kind::Folder) => kind == Kind::Folder && self.parent(id).is_some(),
+            Some(wanted) => kind == wanted,
+        };
+        is_wanted
+            && query.since.is_none_or(|since| self.modified(id) >= since)
+            && self.size(id) >= query.at_least
             && query
                 .folder
                 .is_none_or(|folder| self.ancestors(id).any(|above| above == folder))
