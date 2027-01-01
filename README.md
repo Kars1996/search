@@ -12,9 +12,26 @@
 
 Marker finds files on Windows by name. It's written in Rust, draws its window with [GPUI](https://github.com/zed-industries/gpui), and has its own search engine.
 
+## Use it
+
+Press <kbd>Win</kbd> <kbd>Space</kbd> anywhere.
+
+| Keys | What they do |
+|---|---|
+| <kbd>↑</kbd> <kbd>↓</kbd> | Pick a file. With nothing typed, <kbd>↓</kbd> shows your newest files |
+| <kbd>Enter</kbd> | Open it |
+| <kbd>Ctrl</kbd> <kbd>Enter</kbd> | Show it in its folder |
+| <kbd>Ctrl</kbd> <kbd>C</kbd> | Copy its path |
+| <kbd>Esc</kbd> | Close |
+| <kbd>Ctrl</kbd> <kbd>Q</kbd> | Quit Marker |
+
+Type words in any order. Each one has to be somewhere in the path, and at least one in the name, so `main marker` finds `marker\src\main.rs`.
+
+Windows keeps <kbd>Win</kbd> <kbd>Space</kbd> for switching the keyboard language. Marker takes the shortcut over with a keyboard hook, which looks for that one combination and stores nothing.
+
 ## Status
 
-Early. There's nothing to install yet.
+Early. There's nothing to install yet, and Marker reads the whole drive again each time it starts.
 
 ## Develop
 
