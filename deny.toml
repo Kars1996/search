@@ -14,8 +14,6 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
-# The list covers GPUI as well, which the app takes in later.
-unused-allowed-license = "allow"
 
 [bans]
 multiple-versions = "allow"
