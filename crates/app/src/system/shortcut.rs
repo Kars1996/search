@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -20,6 +20,8 @@ const UNUSED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
 /// The shortcut as `Shortcut::packed` gives it, where the hook can read it.
 static CURRENT: AtomicU32 = AtomicU32::new(0);
 static IS_RECORDING: AtomicBool = AtomicBool::new(false);
+/// The key that Marker took and that is still down, or 0.
+static HELD: AtomicU16 = AtomicU16::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shortcut {
@@ -149,22 +151,32 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, details: LPARAM) ->
 
 /// Handles a key if it is for Marker.
 fn takes(key: u16, is_down: bool) -> bool {
-    if is_recording() {
-        let is_choice = is_down && !is_modifier(key);
-        if is_choice {
-            finish_recording(Shortcut::pressed(key));
+    // Windows sends a key again and again while it is down.
+    if HELD.load(Ordering::Relaxed) == key {
+        if !is_down {
+            HELD.store(0, Ordering::Relaxed);
         }
-        return is_choice;
+        return true;
+    }
+    if !is_down {
+        return false;
+    }
+    if is_recording() {
+        if is_modifier(key) {
+            return false;
+        }
+        HELD.store(key, Ordering::Relaxed);
+        finish_recording(Shortcut::pressed(key));
+        return true;
     }
     // Most keys stop here, before anything looks at the modifiers.
     let current = CURRENT.load(Ordering::Relaxed);
     if current >> 4 != u32::from(key) || Shortcut::pressed(key).packed() != current {
         return false;
     }
-    if is_down {
-        press_unused_key();
-        send(Event::Toggle);
-    }
+    HELD.store(key, Ordering::Relaxed);
+    press_unused_key();
+    send(Event::Toggle);
     true
 }
 
@@ -218,6 +230,23 @@ mod tests {
         };
         assert_eq!(win_space.packed() >> 4, u32::from(VK_SPACE.0));
         assert_ne!(win_space.packed(), ctrl_space.packed());
+    }
+
+    #[test]
+    fn takes_a_held_key_until_it_goes_up() {
+        let key = VK_F24.0;
+        let shortcut = Shortcut {
+            win: false,
+            key,
+            ..Shortcut::default()
+        };
+        shortcut.make_current();
+        assert!(takes(key, true));
+        assert_eq!(HELD.load(Ordering::Relaxed), key);
+        assert!(takes(key, true));
+        assert!(takes(key, false));
+        assert_eq!(HELD.load(Ordering::Relaxed), 0);
+        assert!(!takes(key, false));
     }
 
     #[test]
