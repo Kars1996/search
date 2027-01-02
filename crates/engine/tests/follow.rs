@@ -29,7 +29,7 @@ impl Followed {
 
     /// Catches up, and returns the path of every file.
     fn files(&mut self) -> Vec<String> {
-        let changes = self.index.changes().unwrap();
+        let changes = self.index.changes();
         self.index.apply(changes);
         paths(&self.index, &self.folder)
     }

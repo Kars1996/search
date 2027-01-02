@@ -27,7 +27,7 @@ fn main() {
     println!("loaded in {:?}", start.elapsed());
     let _ = std::fs::remove_file(&saved);
     let start = Instant::now();
-    let changes = index.changes().expect("the journal is long enough");
+    let changes = index.changes();
     let found = start.elapsed();
     index.apply(changes);
     println!(

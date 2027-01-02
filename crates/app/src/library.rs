@@ -18,11 +18,14 @@ use crate::settings::{self, Settings};
 const WATCHED: Duration = Duration::from_secs(1);
 const UNWATCHED: Duration = Duration::from_secs(30);
 
-/// The least time between two readings of everything, for a drive whose journal keeps failing.
+/// The least time between two readings of a drive without a journal.
 const BETWEEN_READS: Duration = Duration::from_secs(10 * 60);
 
 /// Well below the 32 MB of changes that Windows keeps on a drive by default.
 const SAVE_AFTER: u64 = 16 << 20;
+
+/// In place of how much of the journals the saved list has. It is far from any real number.
+const UNSAVED: u64 = u64::MAX;
 
 #[derive(Clone, Default)]
 pub struct Files(Arc<RwLock<Index>>);
@@ -75,7 +78,6 @@ enum Outcome {
     Changed,
     /// The settings or the drives are different, so everything has to be read.
     Outdated,
-    Lost,
 }
 
 pub struct Library {
@@ -148,7 +150,6 @@ async fn follow(
 ) -> gpui::Result<()> {
     let wanted = cx.update(|cx| Wanted::now(cx));
     let saved = cx.background_spawn(async { load() }).await;
-    let mut must_read = saved.as_ref().is_none_or(|index| !index.has_journals());
     let has_saved = saved.is_some();
     let first = match saved {
         Some(index) => index,
@@ -157,7 +158,7 @@ async fn follow(
     library.update(cx, |library, cx| {
         library.saved = has_saved.then(|| first.journal_read());
         library.files = Files::new(first);
-        library.is_reading = must_read;
+        library.is_reading = !has_saved;
         cx.notify();
     })?;
 
@@ -174,33 +175,52 @@ async fn follow(
             Outcome::Same => {}
             Outcome::Changed => library.update(cx, |_, cx| cx.notify())?,
             Outcome::Outdated => {
-                must_read = true;
-                last_read = None;
+                library.update(cx, |library, cx| {
+                    library.is_reading = true;
+                    cx.notify();
+                })?;
+                let index = cx
+                    .background_spawn(async move { read_folders(&wanted.drives, &wanted.rules) })
+                    .await;
+                last_read = Some(Instant::now());
+                library.update(cx, |library, cx| {
+                    library.files = Files::new(index);
+                    library.is_reading = false;
+                    library.saved = Some(UNSAVED);
+                    cx.notify();
+                })?;
+                continue;
             }
-            Outcome::Lost => must_read = true,
         }
-        if must_read && last_read.is_none_or(|last| last.elapsed() > BETWEEN_READS) {
+
+        let is_watched = library.read_with(cx, |library, _| library.is_watched)?;
+        let may_read_again = match last_read {
+            Some(last) => is_watched && last.elapsed() > BETWEEN_READS,
+            None => true,
+        };
+        if may_read_again && !files.read().has_journals() {
+            // After this it only keeps up, which nobody has to wait for.
+            let is_first = last_read.is_none();
             library.update(cx, |library, cx| {
-                library.is_reading = true;
+                library.is_reading = is_first;
                 cx.notify();
             })?;
-            let index = cx
-                .background_spawn(async move { read_folders(&wanted.drives, &wanted.rules) })
+            let files = files.clone();
+            let has_changes = cx
+                .background_spawn(async move { catch_up_without_journal(&files) })
                 .await;
             last_read = Some(Instant::now());
-            must_read = false;
             library.update(cx, |library, cx| {
-                library.files = Files::new(index);
                 library.is_reading = false;
-                library.saved = Some(0);
+                if has_changes {
+                    library.saved = Some(UNSAVED);
+                }
                 cx.notify();
             })?;
-            continue;
         }
 
         save_if_due(&library, files, cx).await?;
 
-        let is_watched = library.read_with(cx, |library, _| library.is_watched)?;
         let pause = if is_watched { WATCHED } else { UNWATCHED };
         let timer = pin!(cx.background_executor().timer(pause));
         select(timer, hurried.next()).await;
@@ -214,10 +234,8 @@ async fn save_if_due(
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let saved = library.read_with(cx, |library, _| library.saved)?;
-    let is_due = saved.is_some_and(|saved| {
-        let read = files.read().journal_read();
-        saved == 0 || read.abs_diff(saved) > SAVE_AFTER
-    });
+    let is_due =
+        saved.is_some_and(|saved| files.read().journal_read().abs_diff(saved) > SAVE_AFTER);
     if !is_due {
         return Ok(());
     }
@@ -251,9 +269,7 @@ fn catch_up(files: &Files, wanted: &Wanted) -> Outcome {
     if !has_drives || !has_rules && !files.change(|index| index.set_rules(&wanted.rules)) {
         return Outcome::Outdated;
     }
-    let Ok(changes) = files.read().changes() else {
-        return Outcome::Lost;
-    };
+    let changes = files.read().changes();
     let is_same = has_rules && changes.is_empty();
     files.change(|index| index.apply(changes));
     if is_same {
@@ -263,6 +279,13 @@ fn catch_up(files: &Files, wanted: &Wanted) -> Outcome {
     }
 }
 
+fn catch_up_without_journal(files: &Files) -> bool {
+    let changes = with_half_the_cores(|| files.read().changes_without_journal());
+    let has_changes = !changes.is_empty();
+    files.change(|index| index.apply(changes));
+    has_changes
+}
+
 /// Your own folder, to have something to find while the drives are read. AppData would slow it down.
 fn read_home(mut rules: Vec<Rule>) -> Index {
     let home: Vec<PathBuf> = std::env::home_dir().into_iter().collect();
@@ -270,15 +293,19 @@ fn read_home(mut rules: Vec<Rule>) -> Index {
     read_folders(&home, &rules)
 }
 
-/// Uses half of the cores, so that searches and other programs keep theirs.
 fn read_folders(roots: &[PathBuf], rules: &[Rule]) -> Index {
+    with_half_the_cores(|| scan(roots, rules))
+}
+
+/// Searches and other programs keep the other half.
+fn with_half_the_cores<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     let cores = thread::available_parallelism().map_or(2, usize::from);
     match rayon::ThreadPoolBuilder::new()
         .num_threads(cores.div_ceil(2))
         .build()
     {
-        Ok(pool) => pool.install(|| scan(roots, rules)),
-        Err(_) => scan(roots, rules),
+        Ok(pool) => pool.install(work),
+        Err(_) => work(),
     }
 }
 

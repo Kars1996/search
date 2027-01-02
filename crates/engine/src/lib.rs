@@ -16,4 +16,4 @@ pub use kind::Kind;
 pub use rules::{Place, Rule};
 pub use scan::scan;
 pub use search::{Query, Sort, highlights};
-pub use update::{Changes, LostTrack};
+pub use update::Changes;
