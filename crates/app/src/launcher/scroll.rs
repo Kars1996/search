@@ -55,6 +55,14 @@ impl Scroll {
         self.rest.start_from(rest, length, OUT, now);
     }
 
+    /// Stays at the same files when the ones above them come or go. At the top it stays there.
+    pub fn keep(&mut self, old_row: usize, row: usize) {
+        if self.to > 0. {
+            let moved = row as f64 - old_row as f64;
+            self.to = (self.to + moved * f64::from(PANEL_ROW_HEIGHT)).max(0.);
+        }
+    }
+
     /// Scrolls just enough to show a whole row, with one more below it.
     pub fn show(&mut self, row: usize, room: f32) {
         let height = f64::from(PANEL_ROW_HEIGHT);

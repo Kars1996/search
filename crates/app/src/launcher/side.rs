@@ -37,7 +37,7 @@ impl Launcher {
             return Vec::new();
         };
         let preview = self.preview(&file, Place::Large, window, cx);
-        let is_folder = self.found.index.kind(file.id) == Kind::Folder;
+        let is_folder = self.found.index.read().kind(file.id) == Kind::Folder;
         let mut shown = Vec::new();
 
         let list = layout.list();
@@ -82,7 +82,7 @@ impl Launcher {
     }
 
     fn render_facts(&self, file: &File, preview: Option<&Preview>, cx: &mut Context<Self>) -> Div {
-        let index = &self.found.index;
+        let index = self.found.index.read();
         let pixels = match preview {
             Some(Preview::Picture { pixels, .. }) => *pixels,
             _ => None,

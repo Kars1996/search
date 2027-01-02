@@ -33,10 +33,10 @@ pub struct File {
 impl Launcher {
     pub(super) fn file(&self, row: usize) -> Option<File> {
         let id = *self.found.files.get(row)?;
-        let path = self.found.index.path(id);
+        let path = self.found.index.read().path(id);
         Some(File {
             id,
-            name: self.found.index.name(id),
+            name: self.found.index.read().name(id),
             folder: path.parent().map(format::folder).unwrap_or_default(),
             path,
         })
@@ -119,12 +119,13 @@ impl Launcher {
         let marks = highlights(&file.name, &self.found.text)
             .into_iter()
             .map(|range| (range, mark()));
-        let index = &self.found.index;
+        let index = self.found.index.read();
         let date = format::date(index.modified(file.id));
         let size = match index.kind(file.id) {
             Kind::Folder => String::new(),
             _ => format::size(index.size(file.id)),
         };
+        drop(index);
         let thumb = self.render_thumb(&file, is_picked, layout, window, cx);
         let width = place.width;
         let facts = || {
@@ -228,7 +229,7 @@ impl Launcher {
             Some(Preview::Picture { picture, look, .. }) => {
                 picture_in(square, picture, look, px(13.), px(6.))
             }
-            _ if self.found.index.kind(file.id) == Kind::Folder => {
+            _ if self.found.index.read().kind(file.id) == Kind::Folder => {
                 square.child(colored_icon(assets::FOLDER, 18., rgb(theme::SOFT)))
             }
             _ => square.child(format::extension(&file.name)),
@@ -242,7 +243,7 @@ impl Launcher {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Preview> {
-        let kind = self.found.index.kind(file.id);
+        let kind = self.found.index.read().kind(file.id);
         self.previews.get(
             file.path.clone(),
             kind,
@@ -319,7 +320,7 @@ impl Launcher {
     fn place_in_list(&self, now: Instant) -> Option<SharedString> {
         let row = self.scroll.rows(self.found.files.len(), 0., now).start;
         let id = *self.found.files.get(row)?;
-        let index = &self.found.index;
+        let index = self.found.index.read();
         match self.filters.sort {
             Sort::Name => {
                 let letter = index.name(id).chars().next()?;

@@ -33,7 +33,9 @@ Windows keeps <kbd>Win</kbd> <kbd>Space</kbd> for switching the keyboard languag
 
 ## Status
 
-Early. There's nothing to install yet, and Marker reads the whole drive again each time it starts.
+Early. There's nothing to install yet.
+
+The first start reads your drives, which takes about a minute. After that Marker keeps the list in `%LOCALAPPDATA%\Marker` and follows the change journal that Windows keeps on NTFS drives, so new files show up within a second while it's open. The list never leaves your computer.
 
 ## Develop
 

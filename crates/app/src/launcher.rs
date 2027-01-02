@@ -11,17 +11,16 @@ mod side;
 mod view;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext, ClipboardItem, Context, Entity, Focusable, KeyBinding, Point, SharedString,
     Task, Window, actions,
 };
-use marker_engine::{Id, Index};
+use marker_engine::Id;
 
 use crate::field::{Backspace, Changed, Field};
-use crate::library::Library;
+use crate::library::{Files, Library};
 use crate::motion::{MOVE, Motion, OUT};
 use crate::previews::Previews;
 use crate::system::Overlay;
@@ -82,9 +81,10 @@ enum Hold {
 /// What a search found. The ids only fit the index that was searched.
 #[derive(Default)]
 struct Found {
-    index: Arc<Index>,
+    index: Files,
     files: Vec<Id>,
     text: String,
+    filters: Filters,
 }
 
 pub struct Launcher {
@@ -133,8 +133,12 @@ impl Launcher {
             launcher.search_again(cx);
         })
         .detach();
-        cx.observe(&library, |launcher, _, cx| launcher.search(cx))
-            .detach();
+        cx.observe(&library, |launcher, _, cx| {
+            if launcher.is_open {
+                launcher.search(cx);
+            }
+        })
+        .detach();
         cx.observe_window_activation(window, |launcher, window, cx| {
             if !window.is_window_active() && launcher.mode == Mode::Pill {
                 launcher.close(window, cx);
@@ -193,6 +197,8 @@ impl Launcher {
             // It was still closing.
             self.become_pill(cx);
         }
+        self.library.update(cx, |library, _| library.watch(true));
+        self.search(cx);
         self.field.update(cx, |field, cx| field.select_all(cx));
         let focus = self.field.focus_handle(cx);
         window.focus(&focus, cx);
@@ -206,6 +212,7 @@ impl Launcher {
             return;
         }
         self.is_open = false;
+        self.library.update(cx, |library, _| library.watch(false));
         self.hold = None;
         self.menu = None;
         self.openness.go(0., LEAVE, OUT, Instant::now());
@@ -350,7 +357,7 @@ impl Launcher {
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
-        let index = self.library.read(cx).index().clone();
+        let index = self.library.read(cx).files().clone();
         let text = self.text(cx);
         if text.is_empty() && !self.shows_recent && self.mode == Mode::Pill {
             self.search = Task::ready(());
@@ -362,16 +369,44 @@ impl Launcher {
         self.search = cx.spawn(async move |launcher, cx| {
             let found = cx
                 .background_spawn(async move {
-                    let files = filters.search(text.clone(), &index);
-                    Found { index, files, text }
+                    let files = filters.search(text.clone(), &index.read());
+                    Found {
+                        index,
+                        files,
+                        text,
+                        filters,
+                    }
                 })
                 .await;
             let _ = launcher.update(cx, |launcher, cx| {
-                launcher.found = found;
+                launcher.show(found);
                 launcher.picked = launcher.picked.min(launcher.row_count().saturating_sub(1));
                 cx.notify();
             });
         });
+    }
+
+    /// Shows an answer. When it is the same search after a change on the drive, the picked file
+    /// stays picked and the rows in view stay where they are.
+    fn show(&mut self, found: Found) {
+        let old = std::mem::replace(&mut self.found, found);
+        let is_same_search = old.index.is_same(&self.found.index)
+            && old.text == self.found.text
+            && old.filters == self.found.filters;
+        if !is_same_search {
+            return;
+        }
+        let picked = old.files.get(self.picked);
+        let Some(row) = picked.and_then(|id| self.found.files.iter().position(|new| new == id))
+        else {
+            return;
+        };
+        if self.mode == Mode::Panel {
+            self.scroll.keep(self.picked, row);
+            self.picked = row;
+        } else if row < MOST_ROWS {
+            self.picked = row;
+        }
     }
 
     fn set_filters(&mut self, cx: &mut Context<Self>, set: impl FnOnce(&mut Filters)) {
@@ -404,7 +439,7 @@ impl Launcher {
 
     fn picked_path(&self) -> Option<PathBuf> {
         let id = self.found.files.get(self.picked)?;
-        Some(self.found.index.path(*id))
+        Some(self.found.index.read().path(*id))
     }
 
     fn pick(&mut self, row: usize, cx: &mut Context<Self>) {
