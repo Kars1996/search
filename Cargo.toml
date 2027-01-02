@@ -5,15 +5,26 @@ members = ["crates/app", "crates/engine"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.100"
 authors = ["Kars <k@kars.bio>"]
 repository = "https://github.com/Kars1996/search"
 publish = false
 
 [workspace.dependencies]
+anyhow = "1"
+embed-resource = "3"
+futures = "0.3"
+gpui = "0.3"
+gpui_platform = "0.3"
+image = { version = "0.25", default-features = false }
+jiff = "0.2"
+marker-engine = { path = "crates/engine" }
 memchr = "2.8"
+raw-window-handle = "0.6"
 rayon = "1.12"
 tempfile = "3"
+unicode-segmentation = "1"
+windows = "0.62"
 windows-sys = "0.101"
 
 [workspace.lints.rust]
@@ -21,6 +32,10 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+# A scan of a whole drive takes minutes without this.
+[profile.dev.package.marker-engine]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1
