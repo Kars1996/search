@@ -253,7 +253,7 @@ impl Index {
             && self
                 .roots
                 .iter()
-                .all(|root| root.folders.values().all(|id| (*id as usize) < count))
+                .all(|root| root.folders.iter().all(|(_, id)| (id as usize) < count))
     }
 
     fn fold_names(&self) -> Vec<u8> {
@@ -305,10 +305,13 @@ impl Index {
         }
         index.roots = self.roots;
         for root in &mut index.roots {
-            root.folders.retain(|_, id| !self.gone[*id as usize]);
-            for id in root.folders.values_mut() {
-                *id = new_ids[*id as usize];
-            }
+            let kept = root
+                .folders
+                .iter()
+                .filter(|(_, id)| !self.gone[*id as usize]);
+            root.folders = kept
+                .map(|(number, id)| (number, new_ids[id as usize]))
+                .collect();
         }
         index
     }

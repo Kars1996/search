@@ -47,8 +47,7 @@ pub struct Index {
 }
 
 pub(crate) struct Root {
-    /// Every folder by the number that the file system gave it.
-    pub(crate) folders: HashMap<u64, Id>,
+    pub(crate) folders: Folders,
     /// The index has every change before this place. Some drives keep no journal.
     pub(crate) position: Option<Position>,
 }
@@ -56,9 +55,52 @@ pub(crate) struct Root {
 impl Root {
     pub(crate) fn new(position: Option<Position>) -> Root {
         Root {
-            folders: HashMap::new(),
+            folders: Folders::default(),
             position,
         }
+    }
+}
+
+/// The folders of a drive by the number that the file system gave them.
+#[derive(Default)]
+pub(crate) struct Folders {
+    first: HashMap<u64, Id>,
+    /// More folders with a number that is in `first`. Windows shows a packaged app its own copy of
+    /// AppData, and gives that the number of another folder.
+    more: Vec<(u64, Id)>,
+}
+
+impl Folders {
+    pub(crate) fn insert(&mut self, number: u64, id: Id) {
+        if *self.first.entry(number).or_insert(id) != id {
+            self.more.push((number, id));
+        }
+    }
+
+    pub(crate) fn with_number(&self, number: u64) -> impl Iterator<Item = Id> {
+        let more = self.more.iter().filter(move |(other, _)| *other == number);
+        let first = self.first.get(&number).into_iter();
+        first.chain(more.map(|(_, id)| id)).copied()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, Id)> {
+        let first = self.first.iter().map(|(number, id)| (*number, *id));
+        first.chain(self.more.iter().copied())
+    }
+
+    pub(crate) fn retain(&mut self, keep: impl Fn(Id) -> bool) {
+        self.first.retain(|_, id| keep(*id));
+        self.more.retain(|(_, id)| keep(*id));
+    }
+}
+
+impl FromIterator<(u64, Id)> for Folders {
+    fn from_iter<T: IntoIterator<Item = (u64, Id)>>(pairs: T) -> Folders {
+        let mut folders = Folders::default();
+        for (number, id) in pairs {
+            folders.insert(number, id);
+        }
+        folders
     }
 }
 
@@ -119,7 +161,7 @@ impl Index {
 
     pub(crate) fn forget_gone_folders(&mut self) {
         for root in &mut self.roots {
-            root.folders.retain(|_, id| !self.gone[*id as usize]);
+            root.folders.retain(|id| !self.gone[id as usize]);
         }
     }
 
@@ -275,5 +317,22 @@ impl Index {
             path.push(self.os_name(part));
         }
         PathBuf::from(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_folders_can_have_one_number() {
+        let mut folders = Folders::from_iter([(7, 1), (7, 2), (8, 3)]);
+        let with_number = |folders: &Folders| folders.with_number(7).collect::<Vec<_>>();
+        assert_eq!(with_number(&folders), [1, 2]);
+        assert_eq!(folders.iter().count(), 3);
+        folders.retain(|id| id != 1);
+        assert_eq!(with_number(&folders), [2]);
+        folders.insert(7, 4);
+        assert_eq!(folders.iter().count(), 3);
     }
 }

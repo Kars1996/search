@@ -58,8 +58,8 @@ impl Index {
                     .map_err(|_| LostTrack)?;
                 let ids = folders
                     .iter()
-                    .filter_map(|folder| facts.folders.get(folder));
-                changed.extend(ids.map(|id| (*id, root)));
+                    .flat_map(|number| facts.folders.with_number(*number));
+                changed.extend(ids.map(|id| (id, root)));
             }
             changes.positions.push(position);
         }
@@ -132,7 +132,7 @@ impl Index {
         mut known: Known,
         listing: &mut Listing,
     ) -> Option<(Vec<Id>, Vec<(Id, u64, u32)>)> {
-        let numbers = &self.roots[folder.root].folders;
+        let folders = &self.roots[folder.root].folders;
         let mut edited = Vec::new();
         scan.list(folder, listing, |name, entry| {
             let Some(id) = known.get(name).copied() else {
@@ -140,7 +140,7 @@ impl Index {
             };
             let is_folder = entry.kind == Kind::Folder;
             let is_same = is_folder == (self.kind(id) == Kind::Folder)
-                && (!is_folder || numbers.get(&entry.file_id) == Some(&id));
+                && (!is_folder || folders.with_number(entry.file_id).any(|other| other == id));
             if !is_same {
                 // Another one took its name. The old one stays in `known` and is removed.
                 return true;
