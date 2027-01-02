@@ -336,6 +336,10 @@ impl Launcher {
     }
 
     fn keep_only_panel(&self, window: &Window, cx: &mut Context<Self>) {
+        // The end of the drag calls this again.
+        if self.hold.is_some() {
+            return;
+        }
         let panel = self.layout(Instant::now(), window).frame;
         let part = panel.in_dots(window.scale_factor());
         self.change_overlay(move |overlay| overlay.keep_only(part), cx);
