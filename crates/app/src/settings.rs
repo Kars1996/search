@@ -95,9 +95,18 @@ impl Settings {
         drives
     }
 
+    /// The last drive stays in, because Marker would have nothing to search.
+    pub fn leave_out_drive(&mut self, drive: &PathBuf) {
+        let searched = self.drives();
+        if searched.len() > 1 && searched.contains(drive) {
+            self.left_out_drives.push(drive.clone());
+        }
+    }
+
     pub fn set_rule(&mut self, folder: &str, place: Place) {
         let folder = folder.trim().trim_end_matches('\\');
-        if folder.is_empty() {
+        // A drive such as `D:` has no rule, but is left out as a whole.
+        if folder.is_empty() || folder.ends_with(':') {
             return;
         }
         let rule = Rule::new(folder, place);
