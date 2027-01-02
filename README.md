@@ -4,7 +4,7 @@
 
 **Press a shortcut, type part of a name, open the file.**
 
-[![ci](https://github.com/Kars1996/search/actions/workflows/ci.yml/badge.svg)](https://github.com/Kars1996/search/actions/workflows/ci.yml) [![security](https://github.com/Kars1996/search/actions/workflows/security.yml/badge.svg)](https://github.com/Kars1996/search/actions/workflows/security.yml) [![Status](https://img.shields.io/badge/status-early-orange)](#status)
+[![ci](https://github.com/Kars1996/search/actions/workflows/ci.yml/badge.svg)](https://github.com/Kars1996/search/actions/workflows/ci.yml) [![security](https://github.com/Kars1996/search/actions/workflows/security.yml/badge.svg)](https://github.com/Kars1996/search/actions/workflows/security.yml) [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE) [![Status](https://img.shields.io/badge/status-early-orange)](#status)
 
 </div>
 
@@ -63,3 +63,7 @@ cargo run --release -p marker-engine --example measure -- C:\
 ## Security
 
 Report problems in private, as [SECURITY.md](SECURITY.md) says. Every pull request is checked for known vulnerabilities in the crates, their licences, unsafe workflow settings and common mistakes in the code.
+
+## License
+
+[AGPL-3.0](LICENSE). The fonts are under the [SIL Open Font License](crates/app/assets/fonts/OFL.txt), and most icons come from [Font Awesome Free](https://fontawesome.com/license/free), which is CC BY 4.0.
