@@ -154,6 +154,14 @@ fn the_best_match_comes_first() {
 }
 
 #[test]
+fn the_order_of_the_words_does_not_matter() {
+    let files = [r"src\main.rs", r"src\domain.rs"];
+    for words in ["src main", "main src"] {
+        assert_eq!(search(&files, text(words)), ["main.rs", "domain.rs"]);
+    }
+}
+
+#[test]
 fn files_of_apps_come_after_yours() {
     let files = ["old main.rs", r"AppData\Local\main.rs"];
     assert_eq!(search(&files, text("main")), ["old main.rs", "main.rs"]);
