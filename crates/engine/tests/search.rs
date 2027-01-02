@@ -257,9 +257,10 @@ fn finds_a_folder_by_its_path() {
         ..Query::default()
     };
     assert_eq!(names(&index, index.search(&inside)), ["b.rs"]);
-    assert_eq!(
-        index.folder(folder.path()).map(|id| index.parent(id)),
-        Some(None)
-    );
+    // Windows writes a drive as `C:\`, with a backslash at the end.
+    for top in [folder.path().into(), folder.path().join("")] {
+        let id = index.folder(&top).unwrap();
+        assert_eq!(index.parent(id), None);
+    }
     assert_eq!(index.folder(&folder.path().join("three")), None);
 }
