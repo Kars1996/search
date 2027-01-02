@@ -364,6 +364,9 @@ impl Render for Field {
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(|field, _: &Backspace, _, cx| {
+                if field.text.is_empty() {
+                    cx.propagate();
+                }
                 field.delete_to(field.previous_letter(), cx);
             }))
             .on_action(cx.listener(|field, _: &DeleteWord, _, cx| {

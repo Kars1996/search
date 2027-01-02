@@ -1,12 +1,16 @@
 //! The preview of the picked file. It sits inside its row in the pill and next to the list in the
 //! panel.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui::{
     Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb, rgba,
 };
 
+use marker_engine::Kind;
+
+use crate::assets;
 use crate::format;
 use crate::previews::{Place, Preview, TEXT_LINES};
 use crate::theme;
@@ -14,7 +18,7 @@ use crate::theme;
 use super::Launcher;
 use super::layout::{Layout, PADDING, PICKED_HEIGHT, ROW_HEIGHT, Rect};
 use super::list::File;
-use super::parts::picture_in;
+use super::parts::{colored_icon, picture_in};
 
 const BUTTON_HEIGHT: f32 = 44.;
 const TEXT_LINE: f32 = 19.;
@@ -33,6 +37,7 @@ impl Launcher {
             return Vec::new();
         };
         let preview = self.preview(&file, Place::Large, window, cx);
+        let is_folder = self.found.index.kind(file.id) == Kind::Folder;
         let mut shown = Vec::new();
 
         let list = layout.list();
@@ -53,7 +58,7 @@ impl Launcher {
                     .place(div())
                     .overflow_hidden()
                     .opacity(in_row)
-                    .child(render_preview(&file, preview.clone(), layout))
+                    .child(render_preview(&file, preview.clone(), is_folder, layout))
                     .children(self.render_buttons(place.height, layout, cx)),
             );
         }
@@ -68,15 +73,15 @@ impl Launcher {
                     .opacity(opacity)
                     .rounded(px(32.))
                     .bg(rgb(theme::SURFACE))
-                    .child(self.render_facts(&file, preview.as_ref()))
-                    .child(render_preview(&file, preview, layout))
+                    .child(self.render_facts(&file, preview.as_ref(), cx))
+                    .child(render_preview(&file, preview, is_folder, layout))
                     .children(self.render_buttons(place.height, layout, cx)),
             );
         }
         shown
     }
 
-    fn render_facts(&self, file: &File, preview: Option<&Preview>) -> Div {
+    fn render_facts(&self, file: &File, preview: Option<&Preview>, cx: &mut Context<Self>) -> Div {
         let index = &self.found.index;
         let pixels = match preview {
             Some(Preview::Picture { pixels, .. }) => *pixels,
@@ -104,6 +109,9 @@ impl Launcher {
                         .child(value),
                 )
         };
+        let is_folder = index.kind(file.id) == Kind::Folder;
+        let size = (!is_folder).then(|| format::size(index.size(file.id)));
+        let folder = file.path.parent().map(PathBuf::from);
         div()
             .absolute()
             .left(px(22.))
@@ -120,8 +128,18 @@ impl Launcher {
                     .line_height(px(30.))
                     .child(file.name.clone()),
             )
-            .child(fact("Folder", file.folder.clone()))
-            .child(fact("Size", format::size(index.size(file.id))))
+            .child(
+                fact("Folder", file.folder.clone())
+                    .id("folder")
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(rgb(theme::MARK)))
+                    .on_click(cx.listener(move |launcher, _, window, cx| {
+                        if let Some(folder) = folder.clone() {
+                            launcher.search_in(folder, window, cx);
+                        }
+                    })),
+            )
+            .children(size.map(|size| fact("Size", size)))
             .children(pixels.map(|(wide, high)| fact("Pixels", format!("{wide} × {high}"))))
             .child(fact("Changed", format::date(index.modified(file.id))))
     }
@@ -164,7 +182,7 @@ impl Launcher {
     }
 }
 
-fn render_preview(file: &File, preview: Option<Preview>, layout: Layout) -> Div {
+fn render_preview(file: &File, preview: Option<Preview>, is_folder: bool, layout: Layout) -> Div {
     let place = Rect::new(
         layout.mix(0., 16.),
         layout.mix(0., 16.),
@@ -197,6 +215,9 @@ fn render_preview(file: &File, preview: Option<Preview>, layout: Layout) -> Div 
                 .whitespace_nowrap()
                 .child(text),
         ),
+        Some(Preview::Nothing) if is_folder => {
+            frame.child(colored_icon(assets::FOLDER, 64., rgb(theme::DIM)))
+        }
         Some(Preview::Nothing) => frame.child(
             div()
                 .font_family(theme::DISPLAY)

@@ -6,14 +6,16 @@ use gpui::{
     SharedString, Stateful, StyledText, Window, div, linear_color_stop, linear_gradient,
     prelude::*, px, rgb, rgba,
 };
-use marker_engine::{Id, Sort, highlights};
+use marker_engine::{Id, Kind, Sort, highlights};
 
+use crate::assets;
 use crate::format;
 use crate::previews::{Place, Preview};
 use crate::theme;
 
 use super::layout::{KNOB_HEIGHT, Layout, PANEL_ROW_HEIGHT, ROW_HEIGHT, Rect, knob_part};
-use super::parts::{mark, picture_in};
+use super::menu::Menu;
+use super::parts::{colored_icon, mark, picture_in};
 use super::scroll::Scroll;
 use super::{Hold, Launcher, MOST_ROWS, Mode};
 
@@ -119,7 +121,10 @@ impl Launcher {
             .map(|range| (range, mark()));
         let index = &self.found.index;
         let date = format::date(index.modified(file.id));
-        let size = format::size(index.size(file.id));
+        let size = match index.kind(file.id) {
+            Kind::Folder => String::new(),
+            _ => format::size(index.size(file.id)),
+        };
         let thumb = self.render_thumb(&file, is_picked, layout, window, cx);
         let width = place.width;
         let facts = || {
@@ -147,6 +152,16 @@ impl Launcher {
                     if event.click_count() == 2 {
                         launcher.open_picked(window, cx);
                     }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |launcher, event: &MouseDownEvent, _, cx| {
+                    let mouse = event.position;
+                    launcher.pick(row, cx);
+                    launcher.menu = None;
+                    let at = gpui::point(f32::from(mouse.x), f32::from(mouse.y));
+                    launcher.toggle_menu(Menu::File(at), cx);
                 }),
             )
             .child(thumb)
@@ -212,6 +227,9 @@ impl Launcher {
         match self.preview(file, Place::Thumb, window, cx) {
             Some(Preview::Picture { picture, look, .. }) => {
                 picture_in(square, picture, look, px(13.), px(6.))
+            }
+            _ if self.found.index.kind(file.id) == Kind::Folder => {
+                square.child(colored_icon(assets::FOLDER, 18., rgb(theme::SOFT)))
             }
             _ => square.child(format::extension(&file.name)),
         }
@@ -302,7 +320,7 @@ impl Launcher {
         let row = self.scroll.rows(self.found.files.len(), 0., now).start;
         let id = *self.found.files.get(row)?;
         let index = &self.found.index;
-        match self.sort {
+        match self.filters.sort {
             Sort::Name => {
                 let letter = index.name(id).chars().next()?;
                 Some(letter.to_uppercase().to_string().into())
