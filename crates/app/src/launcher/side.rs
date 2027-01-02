@@ -4,22 +4,20 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use gpui::{
-    Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb, rgba,
-};
+use gpui::{Context, Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb, rgba};
 
 use marker_engine::Kind;
 
 use crate::assets;
 use crate::format;
-use crate::parts::colored_icon;
-use crate::previews::{Place, Preview, TEXT_LINES};
+use crate::parts::{colored_icon, heading};
 use crate::theme;
 
 use super::Launcher;
 use super::layout::{Layout, PADDING, PICKED_HEIGHT, ROW_HEIGHT, Rect};
 use super::list::File;
 use super::parts::picture_in;
+use super::previews::{Preview, Slot, TEXT_LINES};
 
 const BUTTON_HEIGHT: f32 = 44.;
 const TEXT_LINE: f32 = 19.;
@@ -36,8 +34,7 @@ impl Launcher {
         let Some(file) = self.file(self.picked) else {
             return Vec::new();
         };
-        let preview = self.preview(&file, Place::Large, window, cx);
-        let is_folder = self.found.index.read().kind(file.id) == Kind::Folder;
+        let preview = self.preview(&file, Slot::Large, window, cx);
         let mut shown = Vec::new();
 
         let list = layout.list();
@@ -52,20 +49,20 @@ impl Launcher {
                 680.,
                 row.height - ROW_HEIGHT,
             );
-            let layout = layout.settled(false);
+            let layout = layout.as_pill();
             shown.push(
                 place
                     .place(div())
                     .overflow_hidden()
                     .opacity(in_row)
-                    .child(render_preview(&file, preview.clone(), is_folder, layout))
+                    .child(render_preview(&file, preview.clone(), layout))
                     .children(self.render_buttons(place.height, layout, cx)),
             );
         }
         if layout.side_only() > 0. {
             let place = layout.side();
             let opacity = layout.side_only();
-            let layout = layout.settled(true);
+            let layout = layout.as_panel();
             shown.push(
                 place
                     .place(div())
@@ -74,7 +71,7 @@ impl Launcher {
                     .rounded(px(32.))
                     .bg(rgb(theme::SURFACE))
                     .child(self.render_facts(&file, preview.as_ref(), cx))
-                    .child(render_preview(&file, preview, is_folder, layout))
+                    .child(render_preview(&file, preview, layout))
                     .children(self.render_buttons(place.height, layout, cx)),
             );
         }
@@ -109,8 +106,7 @@ impl Launcher {
                         .child(value),
                 )
         };
-        let is_folder = index.kind(file.id) == Kind::Folder;
-        let size = (!is_folder).then(|| format::size(index.size(file.id)));
+        let size = (file.kind != Kind::Folder).then(|| format::size(index.size(file.id)));
         let folder = file.path.parent().map(PathBuf::from);
         div()
             .absolute()
@@ -119,12 +115,9 @@ impl Launcher {
             .w(px(356.))
             .text_size(px(16.))
             .child(
-                div()
+                heading(26.)
                     .mb(px(14.))
                     .line_clamp(2)
-                    .font_family(theme::DISPLAY)
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .text_size(px(26.))
                     .line_height(px(30.))
                     .child(file.name.clone()),
             )
@@ -182,7 +175,7 @@ impl Launcher {
     }
 }
 
-fn render_preview(file: &File, preview: Option<Preview>, is_folder: bool, layout: Layout) -> Div {
+fn render_preview(file: &File, preview: Option<Preview>, layout: Layout) -> Div {
     let place = Rect::new(
         layout.mix(0., 16.),
         layout.mix(0., 16.),
@@ -215,14 +208,11 @@ fn render_preview(file: &File, preview: Option<Preview>, is_folder: bool, layout
                 .whitespace_nowrap()
                 .child(text),
         ),
-        Some(Preview::Nothing) if is_folder => {
+        Some(Preview::Nothing) if file.kind == Kind::Folder => {
             frame.child(colored_icon(assets::FOLDER, 64., rgb(theme::DIM)))
         }
         Some(Preview::Nothing) => frame.child(
-            div()
-                .font_family(theme::DISPLAY)
-                .font_weight(FontWeight::EXTRA_BOLD)
-                .text_size(px(52.))
+            heading(52.)
                 .text_color(rgb(theme::DIM))
                 .child(format::extension(&file.name)),
         ),
@@ -253,11 +243,6 @@ fn button(
             rgb(theme::DIM),
         )
     };
-    let space = |part: f32| {
-        let mut space = div();
-        space.style().flex_grow = Some(part);
-        space
-    };
     place
         .place(div())
         .id(id)
@@ -276,16 +261,16 @@ fn button(
         })
         .whitespace_nowrap()
         .text_color(color)
-        .child(space(layout.turn()))
+        .child(div().flex_grow(layout.turn()))
         .child(name)
-        .child(space(1.))
+        .child(div().flex_grow(1.))
         .when(layout.pill_only() > 0., |this| {
             this.child(
                 div()
                     .text_size(px(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(dim)
-                    .child(SharedString::from(keys)),
+                    .child(keys),
             )
         })
 }

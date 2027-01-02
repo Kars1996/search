@@ -49,7 +49,7 @@ pub fn open(cx: &mut App) {
         let window = cx
             .open_window(options, |_, cx| cx.new(|_| TrayMenu))
             .await?;
-        let overlay = window.update(cx, |_, window, _| Overlay::of(window))?;
+        let overlay = window.update(cx, |_, window, _| Overlay::without_frame(window))?;
         if let Some(overlay) = overlay {
             overlay.show_at_mouse();
         }

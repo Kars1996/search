@@ -21,7 +21,14 @@ pub fn colored_icon(path: &'static str, size: f32, color: Rgba) -> impl IntoElem
         .text_color(color)
 }
 
-/// A round button without a background of its own.
+/// Marker only has the display font in this weight.
+pub fn heading(size: f32) -> Div {
+    div()
+        .font_family(theme::DISPLAY)
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .text_size(px(size))
+}
+
 pub fn round(size: f32) -> Div {
     div()
         .flex()
@@ -32,6 +39,13 @@ pub fn round(size: f32) -> Div {
         .rounded_full()
         .cursor_pointer()
         .hover(|style| style.bg(rgba(theme::EDGE)))
+}
+
+pub fn name_of<T: PartialEq>(choices: &[(T, &'static str)], value: &T) -> &'static str {
+    choices
+        .iter()
+        .find_map(|(choice, name)| (choice == value).then_some(*name))
+        .unwrap_or_default()
 }
 
 pub fn menu_height(items: usize) -> f32 {

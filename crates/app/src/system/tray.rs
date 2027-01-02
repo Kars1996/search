@@ -59,7 +59,7 @@ pub fn show() -> Result<()> {
     Ok(())
 }
 
-fn facts(window: HWND) -> NOTIFYICONDATAW {
+fn icon_of(window: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: window,
@@ -72,7 +72,7 @@ fn add_icon(window: HWND) {
     let mut icon = NOTIFYICONDATAW {
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: FROM_ICON,
-        ..facts(window)
+        ..icon_of(window)
     };
     for (to, from) in icon.szTip.iter_mut().zip("Marker".encode_utf16()) {
         *to = from;
@@ -92,7 +92,7 @@ fn add_icon(window: HWND) {
 pub fn hide() {
     let window = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
     // SAFETY: Windows looks the icon up by its window and number, and ignores one it doesn't know.
-    let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &facts(window)) };
+    let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &icon_of(window)) };
 }
 
 unsafe extern "system" fn on_message(

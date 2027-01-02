@@ -63,7 +63,7 @@ impl Settings {
             }),
             Err(_) => Settings::default(),
         };
-        settings.shortcut.use_it();
+        settings.shortcut.make_current();
         cx.set_global(settings);
     }
 
@@ -74,7 +74,7 @@ impl Settings {
     pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
         cx.update_global(|settings: &mut Settings, _| {
             change(settings);
-            settings.shortcut.use_it();
+            settings.shortcut.make_current();
             if let Err(error) = settings.save() {
                 eprintln!("Marker can't save its settings: {error}");
             }

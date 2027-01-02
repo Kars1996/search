@@ -6,10 +6,10 @@ use gpui::{
     SharedString, div, img, linear, prelude::*, px, relative, rgb, rgba,
 };
 
-use crate::previews::Look;
 use crate::theme;
 
 use super::layout::FIELD_HEIGHT;
+use super::previews::Look;
 
 pub fn mark() -> HighlightStyle {
     HighlightStyle {

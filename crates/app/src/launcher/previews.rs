@@ -8,44 +8,43 @@ use std::sync::Arc;
 use gpui::{AppContext, Context, RenderImage, SharedString, SvgRenderer, Task};
 use image::{Frame, ImageBuffer};
 use marker_engine::Kind;
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
 
 use crate::system::{Pixels, pixel_size, thumbnail};
 
-/// Set on a file that is only in the cloud. Reading it would download it.
-const ONLY_IN_CLOUD: u32 = 0x0040_0000;
+use super::Launcher;
 
 const MOST_SVG_BYTES: u64 = 2 * 1024 * 1024;
 const TEXT_BYTES: u64 = 4096;
 pub const TEXT_LINES: usize = 14;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Place {
+pub enum Slot {
     /// The small square in front of a name.
     Thumb,
     Large,
 }
 
-impl Place {
+impl Slot {
     /// How wide and high a picture may be.
     fn side(self) -> f32 {
         match self {
-            Place::Thumb => 72.,
-            Place::Large => 600.,
+            Slot::Thumb => 72.,
+            Slot::Large => 600.,
         }
     }
 
     /// How many previews to keep that are not on screen.
     fn spare(self) -> usize {
         match self {
-            Place::Thumb => 400,
-            Place::Large => 12,
+            Slot::Thumb => 400,
+            Slot::Large => 12,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
-    /// Fills its place.
     Photo,
     /// Has a see-through background, like a logo or an icon.
     LightCutout,
@@ -72,7 +71,7 @@ enum State {
     Ready(Preview),
 }
 
-type Key = (PathBuf, Place);
+type Key = (PathBuf, Slot);
 
 #[derive(Default)]
 pub struct Previews {
@@ -82,17 +81,16 @@ pub struct Previews {
 }
 
 impl Previews {
-    /// Returns nothing while the preview loads. The view is drawn again when it is ready.
-    pub fn get<V: 'static>(
+    /// Returns nothing while the preview loads, and draws the view again when it is ready.
+    pub fn get(
         &mut self,
         path: PathBuf,
         kind: Kind,
-        place: Place,
+        slot: Slot,
         scale: f32,
-        previews_of: fn(&mut V) -> &mut Previews,
-        cx: &mut Context<V>,
+        cx: &mut Context<Launcher>,
     ) -> Option<Preview> {
-        let key = (path, place);
+        let key = (path, slot);
         self.on_screen.insert(key.clone());
         if let Some(state) = self.states.get(&key) {
             return match state {
@@ -103,13 +101,13 @@ impl Previews {
         let svg_renderer = cx.svg_renderer();
         let task = cx.spawn({
             let key = key.clone();
-            async move |view, cx| {
+            async move |launcher, cx| {
                 let path = key.0.clone();
                 let preview = cx
-                    .background_spawn(async move { load(&path, kind, place, scale, &svg_renderer) })
+                    .background_spawn(async move { load(&path, kind, slot, scale, &svg_renderer) })
                     .await;
-                let _ = view.update(cx, |view, cx| {
-                    previews_of(view).states.insert(key, State::Ready(preview));
+                let _ = launcher.update(cx, |launcher, cx| {
+                    launcher.previews.states.insert(key, State::Ready(preview));
                     cx.notify();
                 });
             }
@@ -125,9 +123,9 @@ impl Previews {
         self.states
             .retain(|key, state| matches!(state, State::Ready(_)) || on_screen.contains(key));
         let mut forgotten = Vec::new();
-        for place in [Place::Thumb, Place::Large] {
-            let is_spare = |key: &Key| key.1 == place && !on_screen.contains(key);
-            if self.states.keys().filter(|key| is_spare(key)).count() > place.spare() {
+        for slot in [Slot::Thumb, Slot::Large] {
+            let is_spare = |key: &Key| key.1 == slot && !on_screen.contains(key);
+            if self.states.keys().filter(|key| is_spare(key)).count() > slot.spare() {
                 let spare = self.states.extract_if(|key, _| is_spare(key));
                 forgotten.extend(spare.filter_map(|(_, state)| state.picture()));
             }
@@ -135,7 +133,7 @@ impl Previews {
         forgotten
     }
 
-    /// Forgets everything, like `tidy`.
+    /// Returns the pictures it forgot, like `tidy`.
     pub fn clear(&mut self) -> Vec<Arc<RenderImage>> {
         self.states
             .drain()
@@ -153,20 +151,23 @@ impl State {
     }
 }
 
-fn load(path: &Path, kind: Kind, place: Place, scale: f32, svg_renderer: &SvgRenderer) -> Preview {
-    let is_here =
-        fs::metadata(path).is_ok_and(|facts| facts.file_attributes() & ONLY_IN_CLOUD == 0);
+fn load(path: &Path, kind: Kind, slot: Slot, scale: f32, svg_renderer: &SvgRenderer) -> Preview {
+    // Reading a file that is only in the cloud would download it.
+    let is_here = fs::metadata(path)
+        .is_ok_and(|facts| facts.file_attributes() & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 == 0);
     if !is_here {
         return Preview::Nothing;
     }
+    let is_large = slot == Slot::Large;
     if kind == Kind::Code {
-        // Windows takes long to draw a web page, and the text says more.
-        return match (place == Place::Large).then(|| first_lines(path)).flatten() {
-            Some(text) => Preview::Text(text.into()),
-            None => Preview::Nothing,
+        // The text says more about code than the picture that Windows draws.
+        return if is_large {
+            text_preview(path)
+        } else {
+            Preview::Nothing
         };
     }
-    let side = (place.side() * scale).ceil();
+    let side = (slot.side() * scale).ceil();
     if is_svg(path) {
         // Windows can take seconds for one and keeps every other picture waiting.
         return match draw_svg(path, side, svg_renderer) {
@@ -180,21 +181,25 @@ fn load(path: &Path, kind: Kind, place: Place, scale: f32, svg_renderer: &SvgRen
     }
     let has_picture = matches!(kind, Kind::Picture | Kind::Video | Kind::Document);
     let found = has_picture.then(|| thumbnail(path, side as i32)).flatten();
-    if let Some(picture) = found.and_then(picture) {
+    if let Some(picture) = found.and_then(render_image) {
         return Preview::Picture {
             look: look_of(&picture),
             picture,
-            pixels: (place == Place::Large).then(|| pixel_size(path)).flatten(),
+            pixels: is_large.then(|| pixel_size(path)).flatten(),
         };
     }
-    let may_be_text = place == Place::Large && !matches!(kind, Kind::Picture | Kind::Video);
-    match may_be_text.then(|| first_lines(path)).flatten() {
-        Some(text) => Preview::Text(text.into()),
-        None => Preview::Nothing,
+    if is_large && !matches!(kind, Kind::Picture | Kind::Video) {
+        text_preview(path)
+    } else {
+        Preview::Nothing
     }
 }
 
-fn picture(pixels: Pixels) -> Option<Arc<RenderImage>> {
+fn text_preview(path: &Path) -> Preview {
+    first_lines(path).map_or(Preview::Nothing, |text| Preview::Text(text.into()))
+}
+
+fn render_image(pixels: Pixels) -> Option<Arc<RenderImage>> {
     let whole = ImageBuffer::from_raw(pixels.width, pixels.height, pixels.bytes)?;
     Some(Arc::new(RenderImage::new(vec![Frame::new(whole)])))
 }
@@ -285,14 +290,14 @@ mod tests {
                 height: 1,
                 bytes: [dot, rest].concat(),
             };
-            assert_eq!(look_of(&picture(pixels).unwrap()), expected);
+            assert_eq!(look_of(&render_image(pixels).unwrap()), expected);
         }
     }
 
     #[test]
     fn forgets_what_left_the_screen() {
         let mut previews = Previews::default();
-        let key = |number: usize| (PathBuf::from(number.to_string()), Place::Large);
+        let key = |number: usize| (PathBuf::from(number.to_string()), Slot::Large);
         for number in 0..20 {
             previews
                 .states

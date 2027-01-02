@@ -50,13 +50,11 @@ impl Launcher {
     /// Sets each target and returns whether anything still has to move.
     fn animate(&mut self, now: Instant, found_nothing: bool, cx: &App) -> bool {
         if cx.reduce_motion() {
-            for motion in [&mut self.turn, &mut self.full] {
-                motion.finish();
-            }
+            self.turn.finish();
+            self.full.finish();
         }
         let is_still = cx.reduce_motion() || self.openness.value(now) == 0.;
         let length = |length| if is_still { Duration::ZERO } else { length };
-        let on = |is_on| if is_on { 1. } else { 0. };
 
         let height = self.pill_height(found_nothing);
         self.height.go(height, length(GROW), MOVE, now);
@@ -69,12 +67,13 @@ impl Launcher {
             row.go(height, length(PICK), OUT, now);
         }
         for (chip, (kind, _)) in self.chips.iter_mut().zip(KINDS) {
-            chip.go(on(kind == self.filters.kind), length(SWAP), OUT, now);
+            let is_on = kind == self.filters.kind;
+            chip.go(f32::from(is_on), length(SWAP), OUT, now);
         }
         let has_label = self.has_label || matches!(self.hold, Some(Hold::Knob));
-        self.label.go(on(has_label), length(SWAP), OUT, now);
+        self.label.go(f32::from(has_label), length(SWAP), OUT, now);
         self.menu_shown
-            .go(on(self.menu.is_some()), length(SWAP), OUT, now);
+            .go(f32::from(self.menu.is_some()), length(SWAP), OUT, now);
 
         let motions = [
             self.openness,

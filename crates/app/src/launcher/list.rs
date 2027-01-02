@@ -11,12 +11,12 @@ use marker_engine::{Id, Kind, Sort, highlights};
 use crate::assets;
 use crate::format;
 use crate::parts::colored_icon;
-use crate::previews::{Place, Preview};
 use crate::theme;
 
 use super::layout::{KNOB_HEIGHT, Layout, PANEL_ROW_HEIGHT, ROW_HEIGHT, Rect, knob_part};
 use super::menu::Menu;
 use super::parts::{mark, picture_in};
+use super::previews::{Preview, Slot};
 use super::scroll::Scroll;
 use super::{Hold, Launcher, MOST_ROWS, Mode};
 
@@ -24,6 +24,7 @@ const WHEEL_LINE: f32 = 40.;
 
 pub struct File {
     pub id: Id,
+    pub kind: Kind,
     pub path: PathBuf,
     pub name: String,
     pub folder: String,
@@ -32,10 +33,12 @@ pub struct File {
 impl Launcher {
     pub(super) fn file(&self, row: usize) -> Option<File> {
         let id = *self.found.files.get(row)?;
-        let path = self.found.index.read().path(id);
+        let index = self.found.index.read();
+        let path = index.path(id);
         Some(File {
             id,
-            name: self.found.index.read().name(id),
+            kind: index.kind(id),
+            name: index.name(id),
             folder: path.parent().map(format::folder).unwrap_or_default(),
             path,
         })
@@ -64,24 +67,24 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Div {
         let list = layout.list();
-        let rows = self.found.files.len();
-        let shown = if layout.is_pill() {
-            0..rows.min(MOST_ROWS)
+        let count = self.found.files.len();
+        let in_view = if layout.is_pill() {
+            0..count.min(MOST_ROWS)
         } else {
             // The panel grows over its rows, so they are all there from the start.
-            self.scroll.rows(rows, self.list_room(window), now)
+            self.scroll.rows(count, self.list_room(window), now)
         };
-        let rows: Vec<_> = shown
+        let rows: Vec<_> = in_view
             .filter_map(|row| {
                 let file = self.file(row)?;
                 let place = self.place_of(row, layout, now);
-                let shown = if row < MOST_ROWS {
+                let opacity = if row < MOST_ROWS {
                     1.
                 } else {
                     layout.more_rows()
                 };
-                let row = self.render_row(row, file, place, layout, window, cx);
-                Some(row.opacity(shown))
+                let element = self.render_row(row, file, place, layout, window, cx);
+                Some(element.opacity(opacity))
             })
             .collect();
         list.place(div())
@@ -119,7 +122,7 @@ impl Launcher {
             .map(|range| (range, mark()));
         let index = self.found.index.read();
         let date = format::date(index.modified(file.id));
-        let size = match index.kind(file.id) {
+        let size = match file.kind {
             Kind::Folder => String::new(),
             _ => format::size(index.size(file.id)),
         };
@@ -223,11 +226,11 @@ impl Launcher {
             .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(theme::SOFT));
-        match self.preview(file, Place::Thumb, window, cx) {
+        match self.preview(file, Slot::Thumb, window, cx) {
             Some(Preview::Picture { picture, look, .. }) => {
                 picture_in(square, picture, look, px(13.), px(6.))
             }
-            _ if self.found.index.read().kind(file.id) == Kind::Folder => {
+            _ if file.kind == Kind::Folder => {
                 square.child(colored_icon(assets::FOLDER, 18., rgb(theme::SOFT)))
             }
             _ => square.child(format::extension(&file.name)),
@@ -237,17 +240,15 @@ impl Launcher {
     pub(super) fn preview(
         &mut self,
         file: &File,
-        place: Place,
+        slot: Slot,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Preview> {
-        let kind = self.found.index.read().kind(file.id);
         self.previews.get(
             file.path.clone(),
-            kind,
-            place,
+            file.kind,
+            slot,
             window.scale_factor(),
-            |launcher: &mut Launcher| &mut launcher.previews,
             cx,
         )
     }
@@ -307,7 +308,7 @@ impl Launcher {
                     cx.listener(move |launcher, event: &MouseDownEvent, _, cx| {
                         let mouse = f32::from(event.position.y) - top;
                         launcher.scroll.go(f64::from(knob_part(rail, mouse)) * most);
-                        launcher.take(Hold::Knob, cx);
+                        launcher.start_drag(Hold::Knob, cx);
                     }),
                 ),
         )
