@@ -62,6 +62,21 @@ impl Motion {
         }
     }
 
+    pub fn finish(&mut self) {
+        self.length = Duration::ZERO;
+    }
+
+    /// Starts somewhere else and moves to the target it already has.
+    pub fn start_from(&mut self, from: f32, length: Duration, curve: Curve, now: Instant) {
+        *self = Motion {
+            from,
+            to: self.to,
+            start: now,
+            length,
+            curve,
+        };
+    }
+
     pub fn value(&self, now: Instant) -> f32 {
         if self.is_done(now) {
             return self.to;

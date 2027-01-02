@@ -4,6 +4,11 @@ use gpui::{App, AssetSource, Result, SharedString};
 
 pub const FIND: &str = "find.svg";
 pub const CROSS: &str = "cross.svg";
+pub const DOWN: &str = "down.svg";
+pub const CHECK: &str = "check.svg";
+pub const SHRINK: &str = "shrink.svg";
+pub const FILL: &str = "fill.svg";
+pub const CLOSE: &str = "close.svg";
 
 /// The icons, which are part of the program.
 pub struct Assets;
@@ -13,6 +18,11 @@ impl AssetSource for Assets {
         let icon: Option<&[u8]> = match path {
             FIND => Some(include_bytes!("../assets/icons/find.svg")),
             CROSS => Some(include_bytes!("../assets/icons/cross.svg")),
+            DOWN => Some(include_bytes!("../assets/icons/down.svg")),
+            CHECK => Some(include_bytes!("../assets/icons/check.svg")),
+            SHRINK => Some(include_bytes!("../assets/icons/shrink.svg")),
+            FILL => Some(include_bytes!("../assets/icons/fill.svg")),
+            CLOSE => Some(include_bytes!("../assets/icons/close.svg")),
             _ => None,
         };
         Ok(icon.map(Cow::Borrowed))
