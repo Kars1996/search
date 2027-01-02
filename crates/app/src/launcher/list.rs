@@ -20,10 +20,8 @@ use super::parts::{mark, picture_in};
 use super::scroll::Scroll;
 use super::{Hold, Launcher, MOST_ROWS, Mode};
 
-/// How far one line of the mouse wheel moves the list.
 const WHEEL_LINE: f32 = 40.;
 
-/// A file to draw.
 pub struct File {
     pub id: Id,
     pub path: PathBuf,
@@ -43,7 +41,6 @@ impl Launcher {
         })
     }
 
-    /// The place of a row inside the list.
     pub(super) fn place_of(&self, row: usize, layout: Layout, now: Instant) -> Rect {
         let pill_height = |row: usize| self.rows.get(row).map_or(ROW_HEIGHT, |row| row.value(now));
         let pill_top = if layout.turn() == 1. {
@@ -255,7 +252,6 @@ impl Launcher {
         )
     }
 
-    /// The knob that scrolls the list, when there is enough to scroll.
     pub(super) fn render_rail(
         &self,
         layout: Layout,
@@ -334,7 +330,6 @@ impl Launcher {
     }
 }
 
-/// Lets the last row fade into the bottom of the panel.
 fn fade(layout: Layout) -> Div {
     let clear = rgba(theme::PANEL << 8);
     div()

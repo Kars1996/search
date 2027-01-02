@@ -90,7 +90,7 @@ enum Hold {
     Panel(Point<f32>),
 }
 
-/// What a search found. The ids only fit the index that was searched.
+/// The ids only fit the index that was searched.
 #[derive(Default)]
 struct Found {
     index: Files,
@@ -191,7 +191,7 @@ impl Launcher {
         }
     }
 
-    /// Closes what you see, and brings up a panel that is behind other windows.
+    /// Brings a panel that is behind other windows to the front instead of closing it.
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_open {
             self.open(window, cx);
@@ -256,7 +256,7 @@ impl Launcher {
         }
     }
 
-    /// Turns back into an empty pill without motion, while nobody sees it.
+    /// Turns back without motion, for when nobody sees it.
     fn become_pill(&mut self, cx: &mut Context<Self>) {
         self.mode = Mode::Pill;
         self.turn = Motion::still(0.);
@@ -346,7 +346,6 @@ impl Launcher {
         )
     }
 
-    /// The close key goes back one step at a time.
     fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu.is_some() {
             self.menu = None;
@@ -399,8 +398,7 @@ impl Launcher {
         });
     }
 
-    /// Shows an answer. When it is the same search after a change on the drive, the picked file
-    /// stays picked and the rows in view stay where they are.
+    /// When only the files changed, the picked one stays picked and the rows in view stay in place.
     fn show(&mut self, found: Found) {
         let old = std::mem::replace(&mut self.found, found);
         let is_same_search = old.index.is_same(&self.found.index)
@@ -428,21 +426,19 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Shows everything inside one folder.
     fn search_in(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.grow(window, cx);
         self.field.update(cx, |field, cx| field.clear(cx));
         self.set_filters(cx, |filters| filters.folder = Some(folder));
     }
 
-    /// Backspace at the start of the field takes away the folder that is shown there.
+    /// Backspace in an empty field takes away the folder in front of it.
     fn leave_folder(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
         if self.filters.folder.is_some() {
             self.set_filters(cx, |filters| filters.folder = None);
         }
     }
 
-    /// How many files the arrow keys can reach.
     fn row_count(&self) -> usize {
         match self.mode {
             Mode::Pill => self.found.files.len().min(MOST_ROWS),
@@ -460,7 +456,6 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Moves the pick by a number of rows and keeps it in view.
     fn step(&mut self, rows: isize, window: &Window, cx: &mut Context<Self>) {
         let last = self.row_count().saturating_sub(1);
         self.pick(self.picked.saturating_add_signed(rows).min(last), cx);
@@ -503,7 +498,7 @@ impl Launcher {
         self.step(-self.page(window), window, cx);
     }
 
-    /// The picked file, or a message when it was deleted after it was read.
+    /// Shows a message when the picked file is no longer there.
     fn existing_path(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
         let path = self.picked_path()?;
         if path.exists() {

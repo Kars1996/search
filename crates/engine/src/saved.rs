@@ -1,5 +1,3 @@
-//! Keeps an index in a file, so that a start doesn't have to read the drives again.
-
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
@@ -21,7 +19,6 @@ fn broken() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "the saved list is damaged")
 }
 
-/// Sums up bytes, to notice a file that was cut off or damaged.
 #[derive(Default)]
 struct Checksum(u64);
 
@@ -53,7 +50,6 @@ impl<W: Write> Writer<W> {
         self.raw(&number.to_le_bytes())
     }
 
-    /// Writes how many bytes there are and then the bytes.
     fn bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.number(bytes.len() as u64)?;
         self.raw(bytes)
@@ -80,7 +76,7 @@ impl<W: Write> Writer<W> {
 struct Reader<R> {
     from: R,
     sum: Checksum,
-    /// The bytes that are left in the file, which no length in it can be larger than.
+    /// No length in the file can be larger than this.
     left: u64,
 }
 
@@ -226,7 +222,7 @@ impl Index {
         })
     }
 
-    /// Whether every id and offset points at something, so that no search can go wrong later.
+    /// Whether every id and offset points at something.
     fn fits_together(&self) -> bool {
         let count = self.parents.len();
         let lengths = [
@@ -277,7 +273,6 @@ impl Index {
         folded
     }
 
-    /// The same files without the places of removed ones.
     fn without_gone(self) -> Index {
         let mut new_ids = Vec::with_capacity(self.len());
         let mut index = Index::new(Vec::new(), Rules::new(self.rules.list()));

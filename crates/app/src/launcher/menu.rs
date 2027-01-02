@@ -11,7 +11,6 @@ use super::filters::{SIZES, SORTS, TIMES, Time};
 use super::layout::{Layout, Rect};
 use super::{Launcher, Mode};
 
-/// The least space between a menu and the edge of the panel or the screen.
 const MARGIN: f32 = 8.;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -142,7 +141,7 @@ impl Launcher {
             }
         };
         let height = parts::menu_height(items.len());
-        // The window is only as large as the panel, and as the screen for the pill.
+        // While the panel is open, the rest of the window is cut off.
         let around = if self.mode == Mode::Panel {
             layout.frame
         } else {

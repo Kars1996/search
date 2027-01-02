@@ -1,5 +1,3 @@
-//! Brings an index up to date with what changed on the drives since it was made.
-
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Mutex;
@@ -12,7 +10,6 @@ use crate::journal::Position;
 use crate::kind::Kind;
 use crate::scan::{Batch, Folder, Listing, Scan};
 
-/// What changed, ready to go into the index it was made from.
 #[derive(Default)]
 pub struct Changes {
     added: Vec<Batch>,
@@ -23,7 +20,7 @@ pub struct Changes {
 }
 
 impl Changes {
-    /// Whether no file is different. The index still has to take it, to know where to go on.
+    /// The index still has to take empty changes, to know where to go on.
     pub fn is_empty(&self) -> bool {
         self.added.is_empty() && self.removed.is_empty() && self.edited.is_empty()
     }
@@ -45,10 +42,9 @@ impl std::error::Error for LostTrack {}
 type Known<'a> = HashMap<&'a [u8], Id>;
 
 impl Index {
-    /// Looks up which folders changed and lists those again.
     pub fn changes(&self) -> Result<Changes, LostTrack> {
         let mut changes = Changes::default();
-        // The root of each changed folder, in the place of its id.
+        // Each changed folder, with the number of its root.
         let mut changed: HashMap<Id, usize> = HashMap::new();
         for (root, facts) in self.roots.iter().enumerate() {
             let mut position = facts.position;
@@ -155,7 +151,7 @@ impl Index {
         Some((known.into_values().collect(), edited))
     }
 
-    /// Puts in what `changes` found. Nothing else may have changed the index in between.
+    /// Nothing else may have changed the index since `changes` was made.
     pub fn apply(&mut self, changes: Changes) {
         for (id, size, modified) in changes.edited {
             self.sizes[id as usize] = size;

@@ -1,5 +1,3 @@
-//! Lists one folder with the calls that return the most at once.
-
 use std::cell::RefCell;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -23,7 +21,7 @@ const EPOCH_GAP: i64 = 11_644_473_600;
 /// Set on links and mount points. OneDrive folders are reparse points without it.
 const IS_LINK: u32 = 0x2000_0000;
 
-/// A path with a backslash at the end, as the calls here want it.
+/// Ends in a backslash, as the calls here want it.
 pub fn wide_path(path: &Path) -> Vec<u16> {
     let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     if wide.last() != Some(&u16::from(b'\\')) {
@@ -38,11 +36,10 @@ pub struct Found<'a> {
     pub modified: u32,
     pub size: u64,
     pub is_link: bool,
-    /// What the file system calls it, also after it gets another name.
+    /// Stays the same when the file gets another name.
     pub file_id: u64,
 }
 
-/// An open folder or drive.
 pub struct OpenFolder(pub HANDLE);
 
 impl OpenFolder {
@@ -92,8 +89,7 @@ thread_local! {
     static BUFFER: RefCell<Vec<u64>> = RefCell::new(vec![0; BUFFER_BYTES / 8]);
 }
 
-/// Reads a folder with one call for each 64 KB of entries, where `std::fs::read_dir` makes one
-/// for each 4 KB or so.
+/// Asks Windows for 64 KB of entries at a time, which takes fewer calls than `std::fs::read_dir`.
 pub fn for_each_entry(path: &[u16], mut visit: impl FnMut(Found)) -> io::Result<()> {
     let folder = OpenFolder::open(path)?;
     BUFFER.with_borrow_mut(|buffer| {

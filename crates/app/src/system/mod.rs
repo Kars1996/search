@@ -74,7 +74,7 @@ pub fn shows_animations() -> bool {
     read.is_err() || shows.as_bool()
 }
 
-/// A window without anything that Windows draws. What Marker leaves empty is see-through.
+/// A window without anything that Windows draws.
 #[derive(Clone, Copy)]
 pub struct Overlay(HWND);
 
@@ -127,7 +127,6 @@ impl Overlay {
         }
     }
 
-    /// Shows a menu above the mouse, like the other icons next to the clock do.
     pub fn show_at_mouse(self) {
         let mut frame = RECT::default();
         // SAFETY: `frame` lives past the call.
@@ -172,7 +171,6 @@ impl Overlay {
         self.stack(HWND_NOTOPMOST);
     }
 
-    /// Undoes `keep_only`.
     pub fn keep_all(self) {
         // SAFETY: no region is the normal state of a window.
         unsafe { SetWindowRgn(self.0, None, true) };
@@ -208,7 +206,6 @@ fn mouse_and_screen() -> Option<(POINT, RECT)> {
     }
 }
 
-/// What happens outside Marker's own windows.
 pub enum Event {
     /// The shortcut, a click on the tray icon, or a second start of the program.
     Toggle,
@@ -293,7 +290,6 @@ fn shell_item<T: Interface>(path: &Path) -> Option<T> {
     unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.ok()
 }
 
-/// How wide and high a picture or video is.
 pub fn pixel_size(path: &Path) -> Option<(u32, u32)> {
     with_com(|| {
         let item: IShellItem2 = shell_item(path)?;

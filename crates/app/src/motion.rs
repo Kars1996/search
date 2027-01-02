@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy)]
 pub struct Curve(f32, f32, f32, f32);
 
-/// Starts at once and slows down. For things that answer a key press.
+/// For things that answer a key press.
 pub const OUT: Curve = Curve(0.215, 0.61, 0.355, 1.);
 
-/// Starts at once and takes long to settle. For things that change size or place.
+/// For things that change size or place.
 pub const MOVE: Curve = Curve(0.32, 0.72, 0., 1.);
 
 impl Curve {

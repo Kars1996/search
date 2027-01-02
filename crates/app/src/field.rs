@@ -1,4 +1,4 @@
-//! The one-line text field. GPUI passes typed text on and leaves the field itself to the app.
+//! GPUI has no text field of its own, so this is one.
 
 use std::ops::Range;
 
@@ -551,7 +551,7 @@ impl Element for Line {
             let selection = part_of(line, bounds, selected.clone());
             window.paint_quad(fill(selection, rgba(theme::SELECTION)));
         }
-        // A glyph that can't be drawn leaves a gap, and the rest of the line still works.
+        // When a glyph can't be drawn, the line ends there.
         let _ = line.paint(
             bounds.origin,
             window.line_height(),

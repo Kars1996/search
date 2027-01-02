@@ -25,8 +25,7 @@ const BUTTON_HEIGHT: f32 = 44.;
 const TEXT_LINE: f32 = 19.;
 
 impl Launcher {
-    /// The preview inside the picked row of the pill, and the one next to the list of the panel.
-    /// Each stays in its own place and fades while one turns into the other.
+    /// Each preview stays in its own place and fades while the pill and the panel change places.
     pub(super) fn render_side(
         &mut self,
         layout: Layout,
