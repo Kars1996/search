@@ -5,7 +5,7 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyNameTextW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
     MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL, VK_ESCAPE,
-    VK_F1, VK_F24, VK_LCONTROL, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE,
+    VK_F1, VK_F24, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, SetWindowsHookExW, WH_KEYBOARD_LL, WM_KEYDOWN,
@@ -86,8 +86,7 @@ impl Shortcut {
             .collect()
     }
 
-    /// Opens Marker with this shortcut from now on.
-    pub fn use_it(self) {
+    pub fn make_current(self) {
         CURRENT.store(self.packed(), Ordering::Relaxed);
     }
 }
@@ -151,7 +150,11 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, details: LPARAM) ->
 /// Handles a key if it is for Marker.
 fn takes(key: u16, is_down: bool) -> bool {
     if is_recording() {
-        return is_down && !is_modifier(key) && take_recorded(Shortcut::pressed(key));
+        let is_choice = is_down && !is_modifier(key);
+        if is_choice {
+            finish_recording(Shortcut::pressed(key));
+        }
+        return is_choice;
     }
     // Most keys stop here, before anything looks at the modifiers.
     let current = CURRENT.load(Ordering::Relaxed);
@@ -165,24 +168,22 @@ fn takes(key: u16, is_down: bool) -> bool {
     true
 }
 
-fn take_recorded(shortcut: Shortcut) -> bool {
+fn finish_recording(shortcut: Shortcut) {
     let is_escape = shortcut.key == VK_ESCAPE.0;
     if shortcut.is_usable() {
-        press_unused_key();
         record(false);
+        press_unused_key();
         send(Event::Recorded(Some(shortcut)));
     } else if is_escape {
         record(false);
         send(Event::Recorded(None));
     }
-    true
 }
 
 fn is_modifier(key: u16) -> bool {
-    let pairs = VK_LCONTROL.0..=VK_RMENU.0;
-    let single = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_CAPITAL, VK_LWIN, VK_RWIN];
-    // The left and right Shift come right before the left Ctrl.
-    pairs.contains(&key) || matches!(key, 0xa0 | 0xa1) || single.contains(&VIRTUAL_KEY(key))
+    let left_and_right = VK_LSHIFT.0..=VK_RMENU.0;
+    let others = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_CAPITAL, VK_LWIN, VK_RWIN];
+    left_and_right.contains(&key) || others.contains(&VIRTUAL_KEY(key))
 }
 
 /// Windows opens Start when Win goes up and it has seen no other key. It doesn't see the ones that

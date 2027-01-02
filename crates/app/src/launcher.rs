@@ -6,6 +6,7 @@ mod layout;
 mod list;
 mod menu;
 mod parts;
+mod previews;
 mod scroll;
 mod side;
 mod view;
@@ -22,13 +23,13 @@ use marker_engine::Id;
 use crate::field::{Backspace, Changed, Field};
 use crate::library::{Files, Library};
 use crate::motion::{MOVE, Motion, OUT};
-use crate::previews::Previews;
 use crate::settings::Settings;
 use crate::system::Overlay;
 
 use filters::{Filters, KINDS};
 use layout::{FIELD_HEIGHT, Layout, PANEL_ROW_HEIGHT, ROW_HEIGHT};
 use menu::Menu;
+use previews::Previews;
 use scroll::Scroll;
 
 const CONTEXT: &str = "Launcher";
@@ -105,8 +106,7 @@ pub struct Launcher {
     overlay: Option<Overlay>,
     is_open: bool,
     mode: Mode,
-    /// Shows your newest files before anything is typed.
-    shows_recent: bool,
+    shows_newest: bool,
     filters: Filters,
     found: Found,
     picked: usize,
@@ -141,8 +141,8 @@ impl Launcher {
     pub fn new(library: Entity<Library>, window: &mut Window, cx: &mut Context<Self>) -> Launcher {
         let field = cx.new(|cx| Field::new("Find a file", cx));
         cx.subscribe(&field, |launcher, _, _: &Changed, cx| {
-            launcher.shows_recent = false;
-            launcher.search_again(cx);
+            launcher.shows_newest = false;
+            launcher.search_from_top(cx);
         })
         .detach();
         cx.observe(&library, |launcher, _, cx| {
@@ -160,10 +160,10 @@ impl Launcher {
         Launcher {
             library,
             field,
-            overlay: Overlay::of(window),
+            overlay: Overlay::without_frame(window),
             is_open: false,
             mode: Mode::Pill,
-            shows_recent: false,
+            shows_newest: false,
             filters: Filters::default(),
             found: Found::default(),
             picked: 0,
@@ -210,7 +210,7 @@ impl Launcher {
             self.become_pill(cx);
         }
         self.library.update(cx, |library, _| library.watch(true));
-        self.shows_recent = Settings::get(cx).shows_newest;
+        self.shows_newest = Settings::get(cx).shows_newest;
         self.search(cx);
         self.field.update(cx, |field, cx| field.select_all(cx));
         let focus = self.field.focus_handle(cx);
@@ -237,7 +237,7 @@ impl Launcher {
                 }
                 launcher.toast = None;
                 launcher.become_pill(cx);
-                launcher.shows_recent = false;
+                launcher.shows_newest = false;
                 launcher.search(cx);
                 for picture in launcher.previews.clear() {
                     cx.drop_image(picture, Some(window));
@@ -277,7 +277,7 @@ impl Launcher {
         }
         if self.filters != Filters::default() {
             self.filters = Filters::default();
-            self.search_again(cx);
+            self.search_from_top(cx);
         }
     }
 
@@ -294,15 +294,15 @@ impl Launcher {
     fn shrink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = Mode::Pill;
         self.turn.go(0., TURN, MOVE, Instant::now());
-        self.shows_recent = self.text(cx).is_empty();
+        self.shows_newest = self.text(cx).is_empty();
         self.leave_panel(cx);
         self.reshape(window, cx);
     }
 
     fn toggle_full(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_full = !self.is_full;
-        let full = if self.is_full { 1. } else { 0. };
-        self.full.go(full, TURN, MOVE, Instant::now());
+        self.full
+            .go(f32::from(self.is_full), TURN, MOVE, Instant::now());
         self.reshape(window, cx);
     }
 
@@ -322,11 +322,10 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Starts a drag.
-    fn take(&mut self, hold: Hold, cx: &mut Context<Self>) {
+    fn start_drag(&mut self, hold: Hold, cx: &mut Context<Self>) {
         self.hold = Some(hold);
         // The mouse has to stay over the window for as long as it drags.
-        self.change_overlay(|overlay| overlay.keep_all(), cx);
+        self.change_overlay(Overlay::keep_all, cx);
         cx.notify();
     }
 
@@ -361,8 +360,7 @@ impl Launcher {
         self.field.read(cx).text().trim().to_string()
     }
 
-    /// Starts at the top of the list, for a search that asks for something else.
-    fn search_again(&mut self, cx: &mut Context<Self>) {
+    fn search_from_top(&mut self, cx: &mut Context<Self>) {
         self.picked = 0;
         self.scroll = Scroll::default();
         self.search(cx);
@@ -371,7 +369,7 @@ impl Launcher {
     fn search(&mut self, cx: &mut Context<Self>) {
         let index = self.library.read(cx).files().clone();
         let text = self.text(cx);
-        if text.is_empty() && !self.shows_recent && self.mode == Mode::Pill {
+        if text.is_empty() && !self.shows_newest && self.mode == Mode::Pill {
             self.search = Task::ready(());
             self.found = Found::default();
             cx.notify();
@@ -422,7 +420,7 @@ impl Launcher {
 
     fn set_filters(&mut self, cx: &mut Context<Self>, set: impl FnOnce(&mut Filters)) {
         set(&mut self.filters);
-        self.search_again(cx);
+        self.search_from_top(cx);
         cx.notify();
     }
 
@@ -467,7 +465,7 @@ impl Launcher {
 
     /// The height of the list in the panel, once it stands still.
     fn list_room(&self, window: &Window) -> f32 {
-        let full = if self.is_full { 1. } else { 0. };
+        let full = f32::from(self.is_full);
         Layout::new(window.viewport_size(), 0., self.offset, 1., full)
             .list()
             .height
@@ -479,7 +477,7 @@ impl Launcher {
 
     fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
         if self.found.files.is_empty() && self.text(cx).is_empty() {
-            self.shows_recent = true;
+            self.shows_newest = true;
             self.search(cx);
         } else {
             self.step(1, window, cx);

@@ -13,7 +13,7 @@ use marker_engine::Place;
 use crate::assets;
 use crate::field::Field;
 use crate::motion::{MOVE, Motion};
-use crate::parts::{icon, menu, menu_item, round};
+use crate::parts::{heading, icon, menu, menu_item, name_of, round};
 use crate::settings::Settings;
 use crate::system::{self, Overlay, shortcut, startup};
 use crate::theme;
@@ -94,7 +94,7 @@ pub fn open(cx: &mut App) {
 
 impl SettingsWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> SettingsWindow {
-        Overlay::of(window);
+        Overlay::without_frame(window);
         cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
@@ -164,7 +164,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let now = Instant::now();
-        let on = if is_on { 1. } else { 0. };
+        let on = f32::from(is_on);
         let motion = self
             .switches
             .entry(name.clone())
@@ -261,9 +261,6 @@ impl SettingsWindow {
         let place = rule.place;
         let folder = rule.folder.clone();
         let is_open = self.menu == Some(row);
-        let name = PLACES
-            .iter()
-            .find_map(|(other, name)| (*other == place).then_some(*name));
         let button = div()
             .id(("place", row))
             .flex()
@@ -276,7 +273,7 @@ impl SettingsWindow {
             .cursor_pointer()
             .bg(rgb(theme::RAISED))
             .hover(|style| style.bg(rgb(theme::CHIP)))
-            .children(name)
+            .child(name_of(&PLACES, &place))
             .child(icon(assets::DOWN, 10.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |view, _, _, cx| {
@@ -348,13 +345,7 @@ impl SettingsWindow {
             .h(px(92.))
             .pl(px(36.))
             .pr(px(24.))
-            .child(
-                div()
-                    .font_family(theme::DISPLAY)
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .text_size(px(32.))
-                    .child("Settings"),
-            )
+            .child(heading(32.).child("Settings"))
             .child(
                 round(44.)
                     .id("close")
@@ -427,15 +418,7 @@ impl Render for SettingsWindow {
                     .child(start)
                     .child(newest)
                     .children(drives)
-                    .child(
-                        div()
-                            .pt(px(28.))
-                            .pb(px(8.))
-                            .font_family(theme::DISPLAY)
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .text_size(px(22.))
-                            .child("Folders"),
-                    )
+                    .child(heading(22.).pt(px(28.)).pb(px(8.)).child("Folders"))
                     .children(rules)
                     .child(self.render_add(cx)),
             )

@@ -99,14 +99,6 @@ impl Filters {
     }
 }
 
-/// The name that goes with a value in one of the lists above.
-pub fn name_of<T: PartialEq>(choices: &[(T, &'static str)], value: &T) -> &'static str {
-    choices
-        .iter()
-        .find_map(|(choice, name)| (choice == value).then_some(*name))
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
