@@ -42,7 +42,7 @@ At first `node_modules` and `.git` are skipped, and `AppData`, `Windows` and `Pr
 
 Early. There's nothing to install yet.
 
-The first start reads your drives, which takes about a minute. After that Marker keeps the list, and your settings, in `%LOCALAPPDATA%\Marker` and follows the change journal that Windows keeps on NTFS drives, so new files show up within a second while it's open. The list never leaves your computer.
+The first start reads your drives, which takes about a minute. After that Marker keeps the list, and your settings, in `%LOCALAPPDATA%\Marker` and follows the change journal that Windows keeps on NTFS drives, so new files show up within a second while it's open. Drives without that journal are read again every ten minutes while it's open. The list never leaves your computer.
 
 ## Develop
 
