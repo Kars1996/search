@@ -367,6 +367,7 @@ impl Launcher {
     }
 
     fn search_from_top(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
         self.picked = 0;
         self.scroll = Scroll::default();
         self.search(cx);
@@ -402,26 +403,34 @@ impl Launcher {
         });
     }
 
-    /// When only the files changed, the picked one stays picked and the rows in view stay in place.
     fn show(&mut self, found: Found) {
         let old = std::mem::replace(&mut self.found, found);
+        if !self.keep_picked(&old) && matches!(self.menu, Some(Menu::File(_))) {
+            self.menu = None;
+        }
+    }
+
+    /// When only the files changed, the picked one stays picked and the rows in view stay in place.
+    /// Returns whether it is still the same file.
+    fn keep_picked(&mut self, old: &Found) -> bool {
         let is_same_search = old.index.is_same(&self.found.index)
             && old.text == self.found.text
             && old.filters == self.found.filters;
         if !is_same_search {
-            return;
+            return false;
         }
         let picked = old.files.get(self.picked);
         let Some(row) = picked.and_then(|id| self.found.files.iter().position(|new| new == id))
         else {
-            return;
+            return false;
         };
         if self.mode == Mode::Panel {
             self.scroll.keep(self.picked, row);
-            self.picked = row;
-        } else if row < MOST_ROWS {
-            self.picked = row;
+        } else if row >= MOST_ROWS {
+            return false;
         }
+        self.picked = row;
+        true
     }
 
     fn set_filters(&mut self, cx: &mut Context<Self>, set: impl FnOnce(&mut Filters)) {
