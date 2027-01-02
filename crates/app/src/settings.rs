@@ -16,6 +16,9 @@ pub struct Settings {
     pub shows_newest: bool,
     pub left_out_drives: Vec<PathBuf>,
     pub rules: Vec<Rule>,
+    /// The file is there but can't be read. Saving keeps it under another name, to repair by hand.
+    #[serde(skip)]
+    is_unread: bool,
 }
 
 impl Global for Settings {}
@@ -37,6 +40,7 @@ impl Default for Settings {
             shows_newest: false,
             left_out_drives: Vec::new(),
             rules,
+            is_unread: false,
         }
     }
 }
@@ -51,20 +55,24 @@ fn file() -> io::Result<PathBuf> {
 }
 
 impl Settings {
-    /// A file with mistakes in it is kept under another name, to repair by hand.
     pub fn load(cx: &mut App) {
-        let settings = match file().and_then(fs::read) {
-            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|error| {
-                eprintln!("Marker can't read its settings: {error}");
-                if let Ok(file) = file() {
-                    let _ = fs::rename(&file, file.with_extension("broken.json"));
-                }
-                Settings::default()
-            }),
-            Err(_) => Settings::default(),
-        };
+        let settings = file().map_or_else(|_| Settings::default(), |file| Settings::read(&file));
         settings.shortcut.make_current();
         cx.set_global(settings);
+    }
+
+    fn read(file: &Path) -> Settings {
+        let read = fs::read(file).and_then(|text| Ok(serde_json::from_slice(&text)?));
+        read.unwrap_or_else(|error| {
+            let is_unread = error.kind() != io::ErrorKind::NotFound;
+            if is_unread {
+                eprintln!("Marker can't read its settings: {error}");
+            }
+            Settings {
+                is_unread,
+                ..Settings::default()
+            }
+        })
     }
 
     pub fn get(cx: &App) -> &Settings {
@@ -75,15 +83,18 @@ impl Settings {
         cx.update_global(|settings: &mut Settings, _| {
             change(settings);
             settings.shortcut.make_current();
-            if let Err(error) = settings.save() {
+            if let Err(error) = file().and_then(|file| settings.save(&file)) {
                 eprintln!("Marker can't save its settings: {error}");
             }
         });
     }
 
-    fn save(&self) -> io::Result<()> {
-        let file = file()?;
-        fs::create_dir_all(folder()?)?;
+    fn save(&mut self, file: &Path) -> io::Result<()> {
+        fs::create_dir_all(file.parent().unwrap_or(file))?;
+        if self.is_unread {
+            fs::rename(file, file.with_extension("broken.json"))?;
+            self.is_unread = false;
+        }
         let unfinished = file.with_extension("new");
         fs::write(&unfinished, serde_json::to_vec_pretty(self)?)?;
         fs::rename(unfinished, file)
@@ -95,9 +106,18 @@ impl Settings {
         drives
     }
 
+    /// The last drive stays in, because Marker would have nothing to search.
+    pub fn leave_out_drive(&mut self, drive: &PathBuf) {
+        let searched = self.drives();
+        if searched.len() > 1 && searched.contains(drive) {
+            self.left_out_drives.push(drive.clone());
+        }
+    }
+
     pub fn set_rule(&mut self, folder: &str, place: Place) {
         let folder = folder.trim().trim_end_matches('\\');
-        if folder.is_empty() {
+        // A drive such as `D:` has no rule, but is left out as a whole.
+        if folder.is_empty() || folder.ends_with(':') {
             return;
         }
         let rule = Rule::new(folder, place);
@@ -134,7 +154,27 @@ mod tests {
         assert_eq!(settings.rules[0].place, Place::Last);
         settings.set_folder_rule(Path::new(r"C:\Work\old\"), Place::Skip);
         assert_eq!(settings.rules[count].folder, r"C:\Work\old");
-        settings.set_rule("  ", Place::Skip);
+        for nothing in ["  ", "D:", r"D:\"] {
+            settings.set_rule(nothing, Place::Skip);
+        }
         assert_eq!(settings.rules.len(), count + 1);
+    }
+
+    #[test]
+    fn keeps_a_file_it_can_not_read() {
+        let folder = std::env::temp_dir().join(format!("marker-settings-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("settings.json");
+        assert!(!Settings::read(&file).is_unread);
+
+        fs::write(&file, "{ shows_newest").unwrap();
+        let mut settings = Settings::read(&file);
+        settings.shows_newest = true;
+        settings.save(&file).unwrap();
+        settings.save(&file).unwrap();
+        assert_eq!(Settings::read(&file), settings);
+        let kept = fs::read_to_string(folder.join("settings.broken.json")).unwrap();
+        assert_eq!(kept, "{ shows_newest");
+        fs::remove_dir_all(folder).unwrap();
     }
 }

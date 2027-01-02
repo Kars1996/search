@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
@@ -241,12 +242,6 @@ impl Index {
         &self.names[self.range(id)]
     }
 
-    fn os_name(&self, id: Id) -> OsString {
-        // SAFETY: `names` only holds the encoded bytes of whole `OsString`s, each between two
-        // starts. They come from a scan, or from a file that `save` wrote and whose checksum matched.
-        unsafe { OsString::from_encoded_bytes_unchecked(self.name_bytes(id).to_vec()) }
-    }
-
     pub fn name(&self, id: Id) -> String {
         String::from_utf8_lossy(self.name_bytes(id)).into_owned()
     }
@@ -292,15 +287,54 @@ impl Index {
             if depth > 0 {
                 path.push("\\");
             }
-            path.push(self.os_name(part));
+            path.push(os_name(self.name_bytes(part)));
         }
         PathBuf::from(path)
+    }
+}
+
+/// Windows allows names with half of a pair of UTF-16 units, which Rust keeps in three bytes that
+/// aren't UTF-8.
+fn os_name(mut bytes: &[u8]) -> OsString {
+    let mut wide = Vec::new();
+    loop {
+        let error = match std::str::from_utf8(bytes) {
+            Ok(text) if wide.is_empty() => return text.into(),
+            Ok(text) => {
+                wide.extend(text.encode_utf16());
+                return OsString::from_wide(&wide);
+            }
+            Err(error) => error,
+        };
+        let (valid, rest) = bytes.split_at(error.valid_up_to());
+        wide.extend(String::from_utf8_lossy(valid).encode_utf16());
+        bytes = if let [0xed, middle, last, rest @ ..] = rest {
+            wide.push(0xd000 | u16::from(middle & 0x3f) << 6 | u16::from(last & 0x3f));
+            rest
+        } else {
+            wide.push(char::REPLACEMENT_CHARACTER as u16);
+            &rest[1..]
+        };
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_names_that_are_not_text() {
+        let half = 0xd83d;
+        for wide in [
+            vec![half],
+            vec![0x61, half, 0xe9, half, half, 0x62],
+            "日本 😀.png".encode_utf16().collect(),
+        ] {
+            let name = OsString::from_wide(&wide);
+            assert_eq!(os_name(name.as_encoded_bytes()), name);
+        }
+        assert_eq!(os_name(b"a\xffb\xed"), "a\u{fffd}b\u{fffd}");
+    }
 
     #[test]
     fn two_folders_can_have_one_number() {

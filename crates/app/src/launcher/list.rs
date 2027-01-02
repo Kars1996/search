@@ -100,7 +100,7 @@ impl Launcher {
         if self.mode == Mode::Pill {
             return;
         }
-        let glides = matches!(event.delta, ScrollDelta::Lines(_));
+        let glides = matches!(event.delta, ScrollDelta::Lines(_)) && !cx.reduce_motion();
         let distance = -f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
         let most = Scroll::most(self.found.files.len(), self.list_room(window));
         self.scroll.by(distance, most, glides, Instant::now());

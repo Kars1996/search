@@ -15,7 +15,10 @@ mod tray_menu;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui::{App, AppContext, QuitMode, Result, WindowBackgroundAppearance, WindowOptions};
+use gpui::{
+    App, AppContext, AsyncApp, QuitMode, Result, Task, WindowBackgroundAppearance, WindowHandle,
+    WindowOptions,
+};
 
 use crate::launcher::Launcher;
 use crate::library::Library;
@@ -38,7 +41,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn start(mut events: UnboundedReceiver<Event>, cx: &mut App) -> Result<()> {
+fn start(events: UnboundedReceiver<Event>, cx: &mut App) -> Result<()> {
     assets::load_fonts(cx)?;
     cx.set_quit_mode(QuitMode::Explicit);
     cx.set_reduce_motion(!system::shows_animations());
@@ -70,22 +73,32 @@ fn start(mut events: UnboundedReceiver<Event>, cx: &mut App) -> Result<()> {
         system::send(Event::Toggle);
     }
     cx.spawn(async move |cx| {
-        let window = window.await?;
-        while let Some(event) = events.next().await {
-            match event {
-                Event::Toggle => {
-                    window.update(cx, |launcher, window, cx| launcher.toggle(window, cx))?;
-                }
-                Event::TrayMenu => cx.update(tray_menu::open),
-                Event::Recorded(shortcut) => cx.update(|cx| {
-                    Settings::change(cx, |settings| {
-                        settings.shortcut = shortcut.unwrap_or(settings.shortcut);
-                    });
-                }),
-            }
+        if let Err(error) = answer(events, window, cx).await {
+            eprintln!("Marker has no window: {error:#}");
+            cx.update(|cx| cx.quit());
         }
-        anyhow::Ok(())
     })
     .detach();
+    Ok(())
+}
+
+async fn answer(
+    mut events: UnboundedReceiver<Event>,
+    window: Task<Result<WindowHandle<Launcher>>>,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let window = window.await?;
+    while let Some(event) = events.next().await {
+        match event {
+            Event::Toggle => window.update(cx, Launcher::toggle)?,
+            Event::TrayClick => window.update(cx, Launcher::toggle_from_tray)?,
+            Event::TrayMenu => cx.update(tray_menu::open),
+            Event::Recorded(shortcut) => cx.update(|cx| {
+                Settings::change(cx, |settings| {
+                    settings.shortcut = shortcut.unwrap_or(settings.shortcut);
+                });
+            }),
+        }
+    }
     Ok(())
 }

@@ -146,7 +146,11 @@ impl SettingsWindow {
                 cx.update(|cx| {
                     Settings::change(cx, |settings| {
                         for folder in folders {
-                            settings.set_folder_rule(&folder, Place::Skip);
+                            if folder.parent().is_none() {
+                                settings.leave_out_drive(&folder);
+                            } else {
+                                settings.set_folder_rule(&folder, Place::Skip);
+                            }
                         }
                     });
                 });
@@ -245,12 +249,7 @@ impl SettingsWindow {
             .map(|drive| {
                 let letter = drive.display().to_string().replace('\\', "");
                 let is_on = searched.contains(&drive);
-                let is_last = is_on && searched.len() == 1;
-                let flip = move |_: &mut Self, cx: &mut Context<Self>| {
-                    if !is_last {
-                        flip_drive(&drive, cx);
-                    }
-                };
+                let flip = move |_: &mut Self, cx: &mut Context<Self>| flip_drive(&drive, cx);
                 self.switch(format!("Search {letter}").into(), is_on, flip, window, cx)
             })
             .collect()
@@ -432,7 +431,7 @@ fn flip_drive(drive: &PathBuf, cx: &mut App) {
             Some(place) => {
                 left_out.remove(place);
             }
-            None => left_out.push(drive.clone()),
+            None => settings.leave_out_drive(drive),
         }
     });
 }

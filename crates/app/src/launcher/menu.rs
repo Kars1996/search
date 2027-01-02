@@ -103,7 +103,10 @@ impl Launcher {
     }
 
     fn choose(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
+        // A menu that is fading out can still be clicked.
+        if self.menu.take().is_none() {
+            return;
+        }
         match choice {
             Choice::Time(time) => self.set_filters(cx, |filters| filters.time = time),
             Choice::AtLeast(bytes) => self.set_filters(cx, |filters| filters.at_least = bytes),

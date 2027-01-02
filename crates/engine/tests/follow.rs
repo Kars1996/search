@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 use marker_engine::{Index, Place, Query, Rule, Sort, scan};
 use tempfile::TempDir;
@@ -29,7 +30,7 @@ impl Followed {
 
     /// Catches up, and returns the path of every file.
     fn files(&mut self) -> Vec<String> {
-        let changes = self.index.changes().unwrap();
+        let changes = self.index.changes();
         self.index.apply(changes);
         paths(&self.index, &self.folder)
     }
@@ -109,6 +110,23 @@ fn follows_the_size_of_a_file() {
     let found = followed.index.search(&largest);
     assert_eq!(followed.index.name(found[0]), "b.txt");
     assert_eq!(followed.index.size(found[0]), 6);
+}
+
+#[test]
+fn notices_what_windows_hides() {
+    let mut followed = Followed::new(&[r"one\file.a", r"two\file.b"]);
+    let set = |name: &str, flag: &str| {
+        let mut attrib = Command::new("attrib");
+        let worked = attrib.arg(flag).arg(followed.folder.path().join(name));
+        assert!(worked.status().unwrap().success());
+    };
+    set("two", "+h");
+    followed.index.apply(followed.index.changes());
+    assert_eq!(order(&followed.index), ["file.a", "file.b"]);
+    set("two", "-h");
+    set("one", "+h");
+    followed.index.apply(followed.index.changes());
+    assert_eq!(order(&followed.index), ["file.b", "file.a"]);
 }
 
 #[test]

@@ -42,6 +42,8 @@ const LEAVE: Duration = Duration::from_millis(90);
 const TURN: Duration = Duration::from_millis(520);
 const TOAST: Duration = Duration::from_millis(1800);
 const LABEL: Duration = Duration::from_millis(700);
+/// The longest time between pressing and letting go of the mouse in a click.
+const CLICK: Duration = Duration::from_millis(500);
 
 actions!(
     launcher,
@@ -105,6 +107,8 @@ pub struct Launcher {
     field: Entity<Field>,
     overlay: Option<Overlay>,
     is_open: bool,
+    /// When the pill closed because you clicked somewhere else.
+    lost_focus: Option<Instant>,
     mode: Mode,
     shows_newest: bool,
     filters: Filters,
@@ -152,16 +156,24 @@ impl Launcher {
         })
         .detach();
         cx.observe_window_activation(window, |launcher, window, cx| {
-            if !window.is_window_active() && launcher.mode == Mode::Pill {
+            if !window.is_window_active() && launcher.is_open && launcher.mode == Mode::Pill {
                 launcher.close(window, cx);
+                launcher.lost_focus = Some(Instant::now());
             }
         })
         .detach();
+        // Alt+F4 would take away the only window, and the shortcut needs it.
+        let launcher = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = launcher.update(cx, |launcher, cx| launcher.close(window, cx));
+            false
+        });
         Launcher {
             library,
             field,
             overlay: Overlay::without_frame(window),
             is_open: false,
+            lost_focus: None,
             mode: Mode::Pill,
             shows_newest: false,
             filters: Filters::default(),
@@ -199,6 +211,14 @@ impl Launcher {
             self.close(window, cx);
         } else {
             window.activate_window();
+        }
+    }
+
+    /// A press on the tray icon takes the focus, which closes the pill before the click arrives.
+    pub fn toggle_from_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let closed_it = self.lost_focus.is_some_and(|at| at.elapsed() < CLICK);
+        if self.is_open || !closed_it {
+            self.toggle(window, cx);
         }
     }
 
@@ -330,6 +350,10 @@ impl Launcher {
     }
 
     fn keep_only_panel(&self, window: &Window, cx: &mut Context<Self>) {
+        // The end of the drag calls this again.
+        if self.hold.is_some() {
+            return;
+        }
         let panel = self.layout(Instant::now(), window).frame;
         let part = panel.in_dots(window.scale_factor());
         self.change_overlay(move |overlay| overlay.keep_only(part), cx);
@@ -361,6 +385,7 @@ impl Launcher {
     }
 
     fn search_from_top(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
         self.picked = 0;
         self.scroll = Scroll::default();
         self.search(cx);
@@ -396,26 +421,34 @@ impl Launcher {
         });
     }
 
-    /// When only the files changed, the picked one stays picked and the rows in view stay in place.
     fn show(&mut self, found: Found) {
         let old = std::mem::replace(&mut self.found, found);
+        if !self.keep_picked(&old) && matches!(self.menu, Some(Menu::File(_))) {
+            self.menu = None;
+        }
+    }
+
+    /// When only the files changed, the picked one stays picked and the rows in view stay in place.
+    /// Returns whether it is still the same file.
+    fn keep_picked(&mut self, old: &Found) -> bool {
         let is_same_search = old.index.is_same(&self.found.index)
             && old.text == self.found.text
             && old.filters == self.found.filters;
         if !is_same_search {
-            return;
+            return false;
         }
         let picked = old.files.get(self.picked);
         let Some(row) = picked.and_then(|id| self.found.files.iter().position(|new| new == id))
         else {
-            return;
+            return false;
         };
         if self.mode == Mode::Panel {
             self.scroll.keep(self.picked, row);
-            self.picked = row;
-        } else if row < MOST_ROWS {
-            self.picked = row;
+        } else if row >= MOST_ROWS {
+            return false;
         }
+        self.picked = row;
+        true
     }
 
     fn set_filters(&mut self, cx: &mut Context<Self>, set: impl FnOnce(&mut Filters)) {

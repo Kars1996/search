@@ -81,7 +81,7 @@ impl Index {
                 ids
             })
             .collect();
-        self.sorted(found, query.sort, words.first())
+        self.sorted(found, query.sort, &finders)
     }
 
     fn with_a_word_in_the_name(&self, ids: Range<usize>, finders: &[Finder]) -> Vec<Id> {
@@ -133,11 +133,11 @@ impl Index {
                 }))
     }
 
-    fn sorted(&self, mut found: Vec<Id>, sort: Sort, first_word: Option<&Vec<u8>>) -> Vec<Id> {
+    fn sorted(&self, mut found: Vec<Id>, sort: Sort, finders: &[Finder]) -> Vec<Id> {
         let newest = |id: Id| u64::from(!self.modified(id));
         match sort {
             Sort::Best => by_key(&found, |id| {
-                u64::from(self.distance(id, first_word)) << 32 | newest(id)
+                u64::from(self.distance(id, finders)) << 32 | newest(id)
             }),
             Sort::Newest => by_key(&found, newest),
             Sort::Largest => by_key(&found, |id| !self.size(id)),
@@ -153,21 +153,18 @@ impl Index {
         names.then(one.cmp(&other))
     }
 
-    /// Lower is better.
-    fn distance(&self, id: Id, first_word: Option<&Vec<u8>>) -> u8 {
+    /// Lower is better. The word that fits the name best counts, whatever the order of the words.
+    fn distance(&self, id: Id, finders: &[Finder]) -> u8 {
         let background = if self.background[id as usize] { 4 } else { 0 };
-        let Some(word) = first_word else {
-            return background;
-        };
         let name = self.folded_name(id);
-        let place = match memmem::find(name, word) {
-            Some(0) => match name.get(word.len()) {
+        let places = finders.iter().map(|finder| match finder.find(name) {
+            Some(0) => match name.get(finder.needle().len()) {
                 None | Some(b'.') => 0,
                 _ => 1,
             },
             Some(at) if !name[at - 1].is_ascii_alphanumeric() => 2,
             _ => 3,
-        };
-        background + place
+        });
+        background + places.min().unwrap_or(0)
     }
 }
