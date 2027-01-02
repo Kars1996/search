@@ -10,12 +10,12 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM,
 };
 
-use crate::fold::{fold, fold_into};
-use crate::folder::{OpenFolder, for_each_entry, wide_path};
-use crate::index::{Id, Index, NO_PARENT, Root};
+use crate::fold::fold_into;
+use crate::folder::{OpenFolder, folded_path, for_each_entry, wide_path};
+use crate::index::{Folders, Id, Index, NO_PARENT, Root};
 use crate::journal::Position;
 use crate::kind::Kind;
-use crate::rules::{Place, Rule, Rules};
+use crate::rules::{Place, Rule, Rules, is_background};
 
 /// What one folder contains. Its entries take the ids from `first` on, in order.
 pub struct Batch {
@@ -64,17 +64,19 @@ pub struct Scan<'a> {
 /// Reads every folder below `roots`, except what `rules` skips. A folder that can't be
 /// opened is left out, because Windows closes some to everyone but itself.
 pub fn scan(roots: &[PathBuf], rules: &[Rule]) -> Index {
-    let rules = Rules::new(rules);
-    let scan = Scan::new(&rules, roots.len() as Id);
     let mut index = Index::new(
         // What changes during the scan comes after this place in the journal.
         roots
             .iter()
-            .map(|root| Root::new(Position::now(root)))
+            .map(|root| Root {
+                folders: Folders::default(),
+                position: Position::now(root),
+            })
             .collect(),
-        Rules::new(rules.list()),
+        Rules::new(rules),
     );
     index.append(vec![root_batch(roots)]);
+    let scan = Scan::new(&index.rules, roots.len() as Id);
     rayon::scope(|scope| {
         for (id, root) in roots.iter().enumerate() {
             let path = wide_path(root);
@@ -91,12 +93,9 @@ pub fn scan(roots: &[PathBuf], rules: &[Rule]) -> Index {
             scope.spawn(move |scope| scan.read(folder, scope));
         }
     });
-    index.append(scan.into_batches());
+    let batches = scan.into_batches();
+    index.append(batches);
     index
-}
-
-fn folded_path(path: &[u16]) -> Vec<u8> {
-    fold(String::from_utf16_lossy(path).trim_end_matches('\\'))
 }
 
 fn root_batch(roots: &[PathBuf]) -> Batch {
@@ -171,11 +170,10 @@ impl<'scope> Scan<'scope> {
             };
             let hidden = found.attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
                 || folded.starts_with(b".");
-            let background = match place {
-                Some(Place::Skip) => return,
-                Some(place) => place == Place::Last,
-                None => folder.background || hidden,
-            };
+            if place == Some(Place::Skip) {
+                return;
+            }
+            let background = is_background(place, folder.background, hidden);
             let entry = Entry {
                 name_bytes: name.len() as u32,
                 modified: found.modified,

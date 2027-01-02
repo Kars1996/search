@@ -13,6 +13,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandleEx, OPEN_EXISTING,
 };
 
+use crate::fold::fold;
+
 const BUFFER_BYTES: usize = 64 * 1024;
 
 /// Seconds between 1601, where Windows starts counting, and 1970.
@@ -28,6 +30,11 @@ pub fn wide_path(path: &Path) -> Vec<u16> {
         wide.push(u16::from(b'\\'));
     }
     wide
+}
+
+/// The form in which folders are compared, without a backslash at the end.
+pub fn folded_path(path: &[u16]) -> Vec<u8> {
+    fold(String::from_utf16_lossy(path).trim_end_matches('\\'))
 }
 
 pub struct Found<'a> {

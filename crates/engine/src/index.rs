@@ -6,9 +6,9 @@ use rayon::prelude::*;
 
 use crate::Kind;
 use crate::fold::{fold, fold_into};
-use crate::folder::wide_path;
+use crate::folder::{folded_path, wide_path};
 use crate::journal::Position;
-use crate::rules::{Place, Rule, Rules};
+use crate::rules::{Place, Rule, Rules, is_background};
 use crate::scan::Batch;
 
 pub type Id = u32;
@@ -48,15 +48,6 @@ pub(crate) struct Root {
     pub(crate) folders: Folders,
     /// The index has every change before this place. Some drives keep no journal.
     pub(crate) position: Option<Position>,
-}
-
-impl Root {
-    pub(crate) fn new(position: Option<Position>) -> Root {
-        Root {
-            folders: Folders::default(),
-            position,
-        }
-    }
 }
 
 /// The folders of a drive by the number that the file system gave them.
@@ -138,18 +129,15 @@ impl Index {
                 continue;
             }
             let place = if self.kinds[id] == Kind::Folder {
-                rules.place_of(&self.folded[self.range(id as Id)], || {
-                    let around = self.path(parent).display().to_string();
-                    fold(around.trim_end_matches('\\'))
+                rules.place_of(self.folded_name(id as Id), || {
+                    folded_path(&wide_path(&self.path(parent)))
                 })
             } else {
                 None
             };
             self.gone[id] |= place == Some(Place::Skip);
-            self.background[id] = match place {
-                Some(place) => place == Place::Last,
-                None => self.background[parent as usize] || self.hidden[id],
-            };
+            let is_in_background = self.background[parent as usize];
+            self.background[id] = is_background(place, is_in_background, self.hidden[id]);
         }
         self.forget_gone_folders();
         self.rules = rules;
@@ -229,11 +217,6 @@ impl Index {
         self.parents.len()
     }
 
-    /// Whether a file was removed after it was found.
-    pub fn is_gone(&self, id: Id) -> bool {
-        self.gone[id as usize]
-    }
-
     /// Whether a quarter of the places belong to removed files. Saving the index and loading it
     /// again leaves those out.
     pub fn is_worn(&self) -> bool {
@@ -290,13 +273,13 @@ impl Index {
     }
 
     pub fn folder(&self, path: &Path) -> Option<Id> {
-        let is_same = |id: Id| self.path(id).as_os_str().eq_ignore_ascii_case(path);
+        let wanted = folded_path(&wide_path(path));
         let name = fold(&path.file_name().unwrap_or_default().to_string_lossy());
         (0..self.len() as Id).into_par_iter().find_any(|id| {
             self.kind(*id) == Kind::Folder
                 && !self.gone[*id as usize]
                 && (self.folded_name(*id) == name || self.parent(*id).is_none())
-                && is_same(*id)
+                && folded_path(&wide_path(&self.path(*id))) == wanted
         })
     }
 

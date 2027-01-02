@@ -15,7 +15,7 @@ struct Followed {
 
 impl Followed {
     fn new(files: &[&str]) -> Followed {
-        let folder = tempfile::Builder::new().prefix("files").tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
         for name in files {
             write(&folder, name, "");
         }

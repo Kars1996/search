@@ -21,6 +21,14 @@ impl Place {
     }
 }
 
+/// Whether something comes after every other result. Its own rule wins from what it is in.
+pub fn is_background(rule: Option<Place>, is_in_background: bool, is_hidden: bool) -> bool {
+    match rule {
+        Some(place) => place == Place::Last,
+        None => is_in_background || is_hidden,
+    }
+}
+
 /// A rule for one folder, or for every folder with the same name. It counts for everything inside,
 /// until a folder in there has a rule of its own. A skipped folder isn't read, so rules for folders
 /// in there do nothing.
@@ -45,10 +53,6 @@ impl Rule {
             Some((around, name)) => (Some(fold(around)), fold(name)),
             None => (None, fold(folder)),
         }
-    }
-
-    pub fn is_for_one_folder(&self) -> bool {
-        self.parts().0.is_some()
     }
 }
 

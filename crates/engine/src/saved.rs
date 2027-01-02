@@ -237,7 +237,7 @@ impl Index {
         lengths.iter().all(|length| *length == count)
             && self.starts.first() == Some(&0)
             && self.starts.last().map(|end| *end as usize) == Some(self.names.len())
-            && self.starts.is_sorted_by(|a, b| a < b)
+            && self.starts.is_sorted_by(|start, next| start < next)
             && self.roots.len() <= count
             && (0..).zip(&self.parents).all(|(id, parent): (Id, _)| {
                 if (id as usize) < self.roots.len() {
@@ -275,7 +275,7 @@ impl Index {
 
     fn without_gone(self) -> Index {
         let mut new_ids = Vec::with_capacity(self.len());
-        let mut index = Index::new(Vec::new(), Rules::new(self.rules.list()));
+        let mut index = Index::new(Vec::new(), Rules::default());
         for id in 0..self.len() {
             new_ids.push(index.len() as Id);
             if self.gone[id] {
@@ -298,6 +298,7 @@ impl Index {
             index.background.push(self.background[id]);
             index.gone.push(false);
         }
+        index.rules = self.rules;
         index.roots = self.roots;
         for root in &mut index.roots {
             let kept = root

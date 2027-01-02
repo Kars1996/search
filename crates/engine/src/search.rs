@@ -92,7 +92,8 @@ impl Index {
             let mut next = ids.start;
             while let Some(offset) = finder.find(&self.folded[at..end]) {
                 let hit = (at + offset) as u32;
-                let id = next + self.starts[next..=ids.end].partition_point(|s| *s <= hit) - 1;
+                let id =
+                    next + self.starts[next..=ids.end].partition_point(|start| *start <= hit) - 1;
                 found.push(id as Id);
                 next = id + 1;
                 at = self.starts[next] as usize;
@@ -118,7 +119,7 @@ impl Index {
             Some(wanted) => kind == wanted,
         };
         is_wanted
-            && !self.is_gone(id)
+            && !self.gone[id as usize]
             && query.since.is_none_or(|since| self.modified(id) >= since)
             && self.size(id) >= query.at_least
             && query
@@ -141,14 +142,15 @@ impl Index {
             Sort::Newest => by_key(&found, newest),
             Sort::Largest => by_key(&found, |id| !self.size(id)),
             Sort::Name => {
-                found.par_sort_unstable_by(|a, b| self.by_name(*a, *b));
+                found.par_sort_unstable_by(|one, other| self.by_name(*one, *other));
                 found
             }
         }
     }
 
-    fn by_name(&self, a: Id, b: Id) -> Ordering {
-        self.folded_name(a).cmp(self.folded_name(b)).then(a.cmp(&b))
+    fn by_name(&self, one: Id, other: Id) -> Ordering {
+        let names = self.folded_name(one).cmp(self.folded_name(other));
+        names.then(one.cmp(&other))
     }
 
     /// Lower is better.
