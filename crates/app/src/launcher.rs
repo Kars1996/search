@@ -157,6 +157,12 @@ impl Launcher {
             }
         })
         .detach();
+        // Alt+F4 would take away the only window, and the shortcut needs it.
+        let launcher = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = launcher.update(cx, |launcher, cx| launcher.close(window, cx));
+            false
+        });
         Launcher {
             library,
             field,
