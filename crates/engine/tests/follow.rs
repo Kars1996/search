@@ -1,8 +1,12 @@
 use std::fs;
 use std::path::PathBuf;
 
-use marker_engine::{Index, Query, Sort, scan};
+use marker_engine::{Index, Place, Query, Rule, Sort, scan};
 use tempfile::TempDir;
+
+fn rules() -> Vec<Rule> {
+    vec![Rule::new("node_modules", Place::Skip)]
+}
 
 struct Followed {
     folder: TempDir,
@@ -15,7 +19,7 @@ impl Followed {
         for name in files {
             write(&folder, name, "");
         }
-        let index = scan(&[folder.path().to_path_buf()], &["node_modules"]);
+        let index = scan(&[folder.path().to_path_buf()], &rules());
         Followed { folder, index }
     }
 
@@ -121,9 +125,9 @@ fn a_saved_index_goes_on_where_it_stopped() {
     assert!(
         followed
             .index
-            .is_of(&[followed.folder.path().to_path_buf()], &["node_modules"])
+            .is_of(&[followed.folder.path().to_path_buf()], &rules())
     );
-    assert!(!followed.index.is_of(&[], &["node_modules"]));
+    assert!(!followed.index.is_of(&[], &rules()));
     assert_eq!(
         paths(&followed.index, &followed.folder),
         ["c.txt", r"one\É.txt"]
@@ -135,6 +139,46 @@ fn a_saved_index_goes_on_where_it_stopped() {
     assert_eq!(followed.index.search(&accent).len(), 1);
     let files = ["c.txt", r"one\new.txt", r"one\É.txt"];
     assert_eq!(followed.files(), files);
+}
+
+/// The names of every file, best match first.
+fn order(index: &Index) -> Vec<String> {
+    let found = index.search(&Query {
+        text: "file".into(),
+        ..Query::default()
+    });
+    found.into_iter().map(|id| index.name(id)).collect()
+}
+
+#[test]
+fn goes_over_to_other_rules() {
+    let mut followed = Followed::new(&[
+        r"build\file.a",
+        r"build\keep\file.b",
+        r"node_modules\file.c",
+        r"src\file.d",
+    ]);
+    let root = [followed.folder.path().to_path_buf()];
+    assert_eq!(order(&followed.index).len(), 3);
+
+    let keep = followed.path(r"build\keep").display().to_string();
+    let mut changed = rules();
+    changed.push(Rule::new("Build", Place::Last));
+    changed.push(Rule::new(keep, Place::Show));
+    assert!(followed.index.set_rules(&changed));
+    assert!(followed.index.is_of(&root, &changed));
+    assert_eq!(order(&followed.index)[2], "file.a");
+    assert_eq!(order(&scan(&root, &changed))[2], "file.a");
+
+    changed[1].place = Place::Skip;
+    assert!(followed.index.set_rules(&changed));
+    assert_eq!(order(&followed.index), ["file.d"]);
+    write(&followed.folder, r"build\file.new", "");
+    assert_eq!(followed.files(), [r"src\file.d"]);
+
+    // Nothing in there was kept, so it has to be read again.
+    assert!(!followed.index.set_rules(&rules()));
+    assert!(followed.index.is_of(&root, &changed));
 }
 
 #[test]

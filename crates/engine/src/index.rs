@@ -8,6 +8,7 @@ use crate::Kind;
 use crate::fold::{fold, fold_into};
 use crate::folder::wide_path;
 use crate::journal::Position;
+use crate::rules::{Place, Rule, Rules};
 use crate::scan::Batch;
 
 /// The place of a file or folder in the index.
@@ -35,18 +36,18 @@ pub struct Index {
     pub(crate) modified: Vec<u32>,
     pub(crate) kinds: Vec<Kind>,
     /// True for what Windows and apps keep for themselves. Your own files come before these.
+    pub(crate) hidden: Vec<bool>,
     pub(crate) background: Vec<bool>,
     /// True for what was removed from the drive.
     pub(crate) gone: Vec<bool>,
     /// The drives or folders that were read. They have the first ids, in the same order.
     pub(crate) roots: Vec<Root>,
-    /// The folded names of the folders that are left out.
-    pub(crate) skip: Vec<Vec<u8>>,
+    /// The rules that the drives were read with.
+    pub(crate) rules: Rules,
 }
 
 pub(crate) struct Root {
-    /// Every folder by the number that the file system gave it.
-    pub(crate) folders: HashMap<u64, Id>,
+    pub(crate) folders: Folders,
     /// The index has every change before this place. Some drives keep no journal.
     pub(crate) position: Option<Position>,
 }
@@ -54,34 +55,114 @@ pub(crate) struct Root {
 impl Root {
     pub(crate) fn new(position: Option<Position>) -> Root {
         Root {
-            folders: HashMap::new(),
+            folders: Folders::default(),
             position,
         }
     }
 }
 
+/// The folders of a drive by the number that the file system gave them.
+#[derive(Default)]
+pub(crate) struct Folders {
+    first: HashMap<u64, Id>,
+    /// More folders with a number that is in `first`. Windows shows a packaged app its own copy of
+    /// AppData, and gives that the number of another folder.
+    more: Vec<(u64, Id)>,
+}
+
+impl Folders {
+    pub(crate) fn insert(&mut self, number: u64, id: Id) {
+        if *self.first.entry(number).or_insert(id) != id {
+            self.more.push((number, id));
+        }
+    }
+
+    pub(crate) fn with_number(&self, number: u64) -> impl Iterator<Item = Id> {
+        let more = self.more.iter().filter(move |(other, _)| *other == number);
+        let first = self.first.get(&number).into_iter();
+        first.chain(more.map(|(_, id)| id)).copied()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, Id)> {
+        let first = self.first.iter().map(|(number, id)| (*number, *id));
+        first.chain(self.more.iter().copied())
+    }
+
+    pub(crate) fn retain(&mut self, keep: impl Fn(Id) -> bool) {
+        self.first.retain(|_, id| keep(*id));
+        self.more.retain(|(_, id)| keep(*id));
+    }
+}
+
+impl FromIterator<(u64, Id)> for Folders {
+    fn from_iter<T: IntoIterator<Item = (u64, Id)>>(pairs: T) -> Folders {
+        let mut folders = Folders::default();
+        for (number, id) in pairs {
+            folders.insert(number, id);
+        }
+        folders
+    }
+}
+
 impl Index {
-    pub(crate) fn new(roots: Vec<Root>, skip: Vec<Vec<u8>>) -> Index {
+    pub(crate) fn new(roots: Vec<Root>, rules: Rules) -> Index {
         Index {
             starts: vec![0],
             roots,
-            skip,
+            rules,
             ..Index::default()
         }
     }
 
-    /// Whether this index is of these folders and leaves out the same names.
-    pub fn is_of(&self, roots: &[PathBuf], skip: &[&str]) -> bool {
-        let has_roots = self.roots.len() == roots.len()
+    /// Whether this index is of these folders and has these rules.
+    pub fn is_of(&self, roots: &[PathBuf], rules: &[Rule]) -> bool {
+        self.has_roots(roots) && self.rules.list() == rules
+    }
+
+    pub fn has_roots(&self, roots: &[PathBuf]) -> bool {
+        self.roots.len() == roots.len()
             && (0..)
                 .zip(roots)
-                .all(|(id, root)| wide_path(&self.path(id)) == wide_path(root));
-        has_roots
-            && self
-                .skip
-                .iter()
-                .map(Vec::as_slice)
-                .eq(skip.iter().map(|name| fold(name)))
+                .all(|(id, root)| wide_path(&self.path(id)) == wide_path(root))
+    }
+
+    /// Goes over to other rules. When those show a folder that was skipped, only a new scan can
+    /// find what is in it, so this changes nothing and returns false.
+    pub fn set_rules(&mut self, rules: &[Rule]) -> bool {
+        let rules = Rules::new(rules);
+        if !self.rules.cover(&rules) {
+            return false;
+        }
+        // A parent has a lower id, so it is done before what is inside it.
+        for id in self.roots.len()..self.len() {
+            let parent = self.parents[id];
+            if self.gone[parent as usize] {
+                self.gone[id] = true;
+                continue;
+            }
+            let place = if self.kinds[id] == Kind::Folder {
+                rules.place_of(&self.folded[self.range(id as Id)], || {
+                    let around = self.path(parent).display().to_string();
+                    fold(around.trim_end_matches('\\'))
+                })
+            } else {
+                None
+            };
+            self.gone[id] |= place == Some(Place::Skip);
+            self.background[id] = match place {
+                Some(place) => place == Place::Last,
+                None => self.background[parent as usize] || self.hidden[id],
+            };
+        }
+        self.forget_gone_folders();
+        self.rules = rules;
+        true
+    }
+
+    pub(crate) fn forget_gone_folders(&mut self) {
+        for root in &mut self.roots {
+            root.folders.retain(|id| !self.gone[id as usize]);
+        }
     }
 
     /// Whether every drive keeps a journal. Without one, only a new scan finds what changed.
@@ -120,6 +201,7 @@ impl Index {
                 self.sizes.push(entry.size);
                 self.modified.push(entry.modified);
                 self.kinds.push(entry.kind);
+                self.hidden.push(entry.hidden);
                 self.background.push(entry.background);
                 self.gone.push(parent_gone);
             }
@@ -141,6 +223,7 @@ impl Index {
         grow(&mut self.sizes, count);
         grow(&mut self.modified, count);
         grow(&mut self.kinds, count);
+        grow(&mut self.hidden, count);
         grow(&mut self.background, count);
         grow(&mut self.gone, count);
     }
@@ -152,6 +235,13 @@ impl Index {
     /// Whether a file was removed after it was found.
     pub fn is_gone(&self, id: Id) -> bool {
         self.gone[id as usize]
+    }
+
+    /// Whether a quarter of the places belong to removed files. Saving the index and loading it
+    /// again leaves those out.
+    pub fn is_worn(&self) -> bool {
+        let gone = self.gone.iter().filter(|is_gone| **is_gone).count();
+        gone * 4 > self.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -227,5 +317,22 @@ impl Index {
             path.push(self.os_name(part));
         }
         PathBuf::from(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_folders_can_have_one_number() {
+        let mut folders = Folders::from_iter([(7, 1), (7, 2), (8, 3)]);
+        let with_number = |folders: &Folders| folders.with_number(7).collect::<Vec<_>>();
+        assert_eq!(with_number(&folders), [1, 2]);
+        assert_eq!(folders.iter().count(), 3);
+        folders.retain(|id| id != 1);
+        assert_eq!(with_number(&folders), [2]);
+        folders.insert(7, 4);
+        assert_eq!(folders.iter().count(), 3);
     }
 }

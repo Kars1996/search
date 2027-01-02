@@ -5,6 +5,7 @@ use gpui::{App, AssetSource, Result, SharedString};
 pub const FIND: &str = "find.svg";
 pub const CROSS: &str = "cross.svg";
 pub const FOLDER: &str = "folder.svg";
+pub const SETTINGS: &str = "settings.svg";
 pub const DOWN: &str = "down.svg";
 pub const CHECK: &str = "check.svg";
 pub const SHRINK: &str = "shrink.svg";
@@ -20,6 +21,7 @@ impl AssetSource for Assets {
             FIND => Some(include_bytes!("../assets/icons/find.svg")),
             CROSS => Some(include_bytes!("../assets/icons/cross.svg")),
             FOLDER => Some(include_bytes!("../assets/icons/folder.svg")),
+            SETTINGS => Some(include_bytes!("../assets/icons/settings.svg")),
             DOWN => Some(include_bytes!("../assets/icons/down.svg")),
             CHECK => Some(include_bytes!("../assets/icons/check.svg")),
             SHRINK => Some(include_bytes!("../assets/icons/shrink.svg")),

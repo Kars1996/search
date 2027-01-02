@@ -10,9 +10,10 @@ use crate::fold::fold_copy;
 use crate::index::{Id, Index, NO_PARENT, Root};
 use crate::journal::Position;
 use crate::kind::Kind;
+use crate::rules::{Place, Rule, Rules};
 
 /// The last number goes up when the layout of the file changes.
-const MAGIC: u64 = u64::from_le_bytes(*b"MARKER\0\x01");
+const MAGIC: u64 = u64::from_le_bytes(*b"MARKER\0\x02");
 
 const NAMES_PER_TASK: usize = 64 * 1024;
 
@@ -137,9 +138,10 @@ impl Index {
 
     fn write(&self, file: &mut Writer<impl Write>) -> io::Result<()> {
         file.number(MAGIC)?;
-        file.number(self.skip.len() as u64)?;
-        for name in &self.skip {
-            file.bytes(name)?;
+        file.number(self.rules.list().len() as u64)?;
+        for rule in self.rules.list() {
+            file.bytes(rule.folder.as_bytes())?;
+            file.number(rule.place as u64)?;
         }
         file.number(self.roots.len() as u64)?;
         for root in &self.roots {
@@ -159,6 +161,7 @@ impl Index {
         file.numbers(&self.sizes, u64::to_le_bytes)?;
         file.numbers(&self.modified, u32::to_le_bytes)?;
         file.numbers(&self.kinds, |kind| [kind as u8])?;
+        file.numbers(&self.hidden, |is_hidden| [is_hidden.into()])?;
         file.numbers(&self.background, |is_background| [is_background.into()])?;
         file.numbers(&self.gone, |is_gone| [is_gone.into()])
     }
@@ -186,9 +189,11 @@ impl Index {
         if file.number()? != MAGIC {
             return Err(broken());
         }
-        let mut skip = Vec::new();
+        let mut rules = Vec::new();
         for _ in 0..file.number()? {
-            skip.push(file.bytes()?);
+            let folder = String::from_utf8(file.bytes()?).map_err(|_| broken())?;
+            let place = Place::from_number(file.number()? as u8).ok_or_else(broken)?;
+            rules.push(Rule { folder, place });
         }
         let mut roots = Vec::new();
         for _ in 0..file.number()? {
@@ -213,10 +218,11 @@ impl Index {
                 .into_iter()
                 .map(|number| Kind::from_number(number).ok_or_else(broken))
                 .collect::<io::Result<_>>()?,
+            hidden: file.numbers(|[number]| number != 0)?,
             background: file.numbers(|[number]| number != 0)?,
             gone: file.numbers(|[number]| number != 0)?,
             roots,
-            skip,
+            rules: Rules::new(&rules),
         })
     }
 
@@ -228,6 +234,7 @@ impl Index {
             self.sizes.len(),
             self.modified.len(),
             self.kinds.len(),
+            self.hidden.len(),
             self.background.len(),
             self.gone.len(),
         ];
@@ -246,7 +253,7 @@ impl Index {
             && self
                 .roots
                 .iter()
-                .all(|root| root.folders.values().all(|id| (*id as usize) < count))
+                .all(|root| root.folders.iter().all(|(_, id)| (id as usize) < count))
     }
 
     fn fold_names(&self) -> Vec<u8> {
@@ -273,7 +280,7 @@ impl Index {
     /// The same files without the places of removed ones.
     fn without_gone(self) -> Index {
         let mut new_ids = Vec::with_capacity(self.len());
-        let mut index = Index::new(Vec::new(), self.skip.clone());
+        let mut index = Index::new(Vec::new(), Rules::new(self.rules.list()));
         for id in 0..self.len() {
             new_ids.push(index.len() as Id);
             if self.gone[id] {
@@ -292,15 +299,19 @@ impl Index {
             index.sizes.push(self.sizes[id]);
             index.modified.push(self.modified[id]);
             index.kinds.push(self.kinds[id]);
+            index.hidden.push(self.hidden[id]);
             index.background.push(self.background[id]);
             index.gone.push(false);
         }
         index.roots = self.roots;
         for root in &mut index.roots {
-            root.folders.retain(|_, id| !self.gone[*id as usize]);
-            for id in root.folders.values_mut() {
-                *id = new_ids[*id as usize];
-            }
+            let kept = root
+                .folders
+                .iter()
+                .filter(|(_, id)| !self.gone[*id as usize]);
+            root.folders = kept
+                .map(|(number, id)| (number, new_ids[id as usize]))
+                .collect();
         }
         index
     }

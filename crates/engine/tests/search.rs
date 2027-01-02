@@ -3,7 +3,7 @@ use std::os::windows::fs::symlink_dir;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use marker_engine::{Id, Index, Kind, Query, Sort, highlights, scan};
+use marker_engine::{Id, Index, Kind, Place, Query, Rule, Sort, highlights, scan};
 use tempfile::TempDir;
 
 /// Makes each file as many bytes long as its place in the list, and each newer than the last.
@@ -24,8 +24,15 @@ fn folder_with(files: &[&str]) -> TempDir {
     folder
 }
 
+fn rules() -> Vec<Rule> {
+    vec![
+        Rule::new("node_modules", Place::Skip),
+        Rule::new("AppData", Place::Last),
+    ]
+}
+
 fn read(folder: &TempDir) -> Index {
-    scan(&[folder.path().to_path_buf()], &["node_modules"])
+    scan(&[folder.path().to_path_buf()], &rules())
 }
 
 fn names(index: &Index, ids: Vec<Id>) -> Vec<String> {

@@ -23,6 +23,7 @@ use crate::field::{Backspace, Changed, Field};
 use crate::library::{Files, Library};
 use crate::motion::{MOVE, Motion, OUT};
 use crate::previews::Previews;
+use crate::settings::Settings;
 use crate::system::Overlay;
 
 use filters::{Filters, KINDS};
@@ -44,7 +45,17 @@ const LABEL: Duration = Duration::from_millis(700);
 actions!(
     launcher,
     [
-        Up, Down, PageUp, PageDown, Open, Reveal, CopyPath, Grow, Close, Quit
+        Up,
+        Down,
+        PageUp,
+        PageDown,
+        Open,
+        Reveal,
+        CopyPath,
+        Grow,
+        Close,
+        ShowSettings,
+        Quit
     ]
 );
 
@@ -60,6 +71,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-c", CopyPath, context),
         KeyBinding::new("tab", Grow, context),
         KeyBinding::new("escape", Close, context),
+        KeyBinding::new("ctrl-,", ShowSettings, context),
         KeyBinding::new("ctrl-q", Quit, context),
     ]);
 }
@@ -198,6 +210,7 @@ impl Launcher {
             self.become_pill(cx);
         }
         self.library.update(cx, |library, _| library.watch(true));
+        self.shows_recent = Settings::get(cx).shows_newest;
         self.search(cx);
         self.field.update(cx, |field, cx| field.select_all(cx));
         let focus = self.field.focus_handle(cx);

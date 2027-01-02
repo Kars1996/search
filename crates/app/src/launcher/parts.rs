@@ -1,29 +1,17 @@
-//! Small things that more than one part of the window draws.
+//! Small things that more than one part of the launcher draws.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, Div, FontWeight, HighlightStyle, ObjectFit, Pixels, RenderImage, Rgba,
-    SharedString, div, img, linear, prelude::*, px, relative, rgb, rgba, svg,
+    Animation, AnimationExt, Div, FontWeight, HighlightStyle, ObjectFit, Pixels, RenderImage,
+    SharedString, div, img, linear, prelude::*, px, relative, rgb, rgba,
 };
 
 use crate::previews::Look;
 use crate::theme;
 
 use super::layout::FIELD_HEIGHT;
-
-pub fn icon(path: &'static str, size: f32) -> impl IntoElement {
-    colored_icon(path, size, rgb(theme::DIM))
-}
-
-pub fn colored_icon(path: &'static str, size: f32, color: Rgba) -> impl IntoElement {
-    svg()
-        .path(path)
-        .flex_none()
-        .size(px(size))
-        .text_color(color)
-}
 
 pub fn mark() -> HighlightStyle {
     HighlightStyle {
@@ -47,19 +35,6 @@ pub fn picture_in(
         Look::LightCutout => place.p(room).child(image),
         Look::DarkCutout => place.p(room).bg(rgb(theme::INK)).child(image),
     }
-}
-
-/// A round button without a background of its own.
-pub fn round(size: f32) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(size))
-        .rounded_full()
-        .cursor_pointer()
-        .hover(|style| style.bg(rgba(theme::EDGE)))
 }
 
 /// A mark that slides along the bottom of the field while files are read.
