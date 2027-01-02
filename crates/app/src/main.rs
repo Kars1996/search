@@ -76,6 +76,11 @@ fn start(mut events: UnboundedReceiver<Event>, cx: &mut App) -> Result<()> {
                 Event::Toggle => {
                     window.update(cx, |launcher, window, cx| launcher.toggle(window, cx))?;
                 }
+                Event::TrayClick => {
+                    window.update(cx, |launcher, window, cx| {
+                        launcher.toggle_from_tray(window, cx);
+                    })?;
+                }
                 Event::TrayMenu => cx.update(tray_menu::open),
                 Event::Recorded(shortcut) => cx.update(|cx| {
                     Settings::change(cx, |settings| {

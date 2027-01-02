@@ -42,6 +42,8 @@ const LEAVE: Duration = Duration::from_millis(90);
 const TURN: Duration = Duration::from_millis(520);
 const TOAST: Duration = Duration::from_millis(1800);
 const LABEL: Duration = Duration::from_millis(700);
+/// The longest time between pressing and letting go of the mouse in a click.
+const CLICK: Duration = Duration::from_millis(500);
 
 actions!(
     launcher,
@@ -105,6 +107,8 @@ pub struct Launcher {
     field: Entity<Field>,
     overlay: Option<Overlay>,
     is_open: bool,
+    /// When the pill closed because you clicked somewhere else.
+    lost_focus: Option<Instant>,
     mode: Mode,
     shows_newest: bool,
     filters: Filters,
@@ -152,8 +156,9 @@ impl Launcher {
         })
         .detach();
         cx.observe_window_activation(window, |launcher, window, cx| {
-            if !window.is_window_active() && launcher.mode == Mode::Pill {
+            if !window.is_window_active() && launcher.is_open && launcher.mode == Mode::Pill {
                 launcher.close(window, cx);
+                launcher.lost_focus = Some(Instant::now());
             }
         })
         .detach();
@@ -168,6 +173,7 @@ impl Launcher {
             field,
             overlay: Overlay::without_frame(window),
             is_open: false,
+            lost_focus: None,
             mode: Mode::Pill,
             shows_newest: false,
             filters: Filters::default(),
@@ -205,6 +211,14 @@ impl Launcher {
             self.close(window, cx);
         } else {
             window.activate_window();
+        }
+    }
+
+    /// A press on the tray icon takes the focus, which closes the pill before the click arrives.
+    pub fn toggle_from_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let closed_it = self.lost_focus.is_some_and(|at| at.elapsed() < CLICK);
+        if self.is_open || !closed_it {
+            self.toggle(window, cx);
         }
     }
 

@@ -212,8 +212,9 @@ fn mouse_and_screen() -> Option<(POINT, RECT)> {
 }
 
 pub enum Event {
-    /// The shortcut, a click on the tray icon, or a second start of the program.
+    /// The shortcut, or a second start of the program.
     Toggle,
+    TrayClick,
     TrayMenu,
     /// The new shortcut, or nothing when Escape was pressed.
     Recorded(Option<Shortcut>),

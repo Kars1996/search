@@ -103,7 +103,7 @@ unsafe extern "system" fn on_message(
 ) -> LRESULT {
     match message {
         FROM_ICON => match long.0 as u32 {
-            WM_LBUTTONUP => send(Event::Toggle),
+            WM_LBUTTONUP => send(Event::TrayClick),
             WM_RBUTTONUP => send(Event::TrayMenu),
             _ => {}
         },
