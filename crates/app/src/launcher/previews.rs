@@ -5,7 +5,9 @@ use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{AppContext, Context, RenderImage, SharedString, SvgRenderer, Task};
+use gpui::{
+    AppContext, Context, DevicePixels, RenderImage, SharedString, SvgRenderer, SvgSize, Task, size,
+};
 use image::{Frame, ImageBuffer};
 use marker_engine::Kind;
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
@@ -214,9 +216,14 @@ fn draw_svg(path: &Path, side: f32, renderer: &SvgRenderer) -> Option<Arc<Render
         return None;
     }
     let svg = renderer.parse_svg(&fs::read(path).ok()?).ok()?;
-    let size = renderer.render_parsed(&svg, 1.).ok()?.size(0);
-    let longest = size.width.0.max(size.height.0) as f32;
-    renderer.render_parsed(&svg, side / longest).ok()
+    let with_width = |width: i32| {
+        let size = SvgSize::Size(size(DevicePixels(width), DevicePixels(width)));
+        renderer.render_parsed(&svg, size).ok()
+    };
+    // GPUI only tells the shape of an SVG once it is drawn. Its own size can be thousands of dots.
+    let small = with_width(64)?.size(0);
+    let (wide, high) = (small.width.0 as f32, small.height.0 as f32);
+    with_width((side * wide / wide.max(high)).ceil() as i32)
 }
 
 fn look_of(picture: &RenderImage) -> Look {
