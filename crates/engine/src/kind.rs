@@ -23,7 +23,7 @@ impl Kind {
         Kind::Other,
     ];
 
-    /// The kind that `kind as u8` came from.
+    /// The reverse of `kind as u8`.
     pub(crate) fn from_number(number: u8) -> Option<Kind> {
         Kind::ALL.get(usize::from(number)).copied()
     }

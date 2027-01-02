@@ -1,5 +1,3 @@
-//! Small things that more than one part of the launcher draws.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,10 +6,10 @@ use gpui::{
     SharedString, div, img, linear, prelude::*, px, relative, rgb, rgba,
 };
 
-use crate::previews::Look;
 use crate::theme;
 
 use super::layout::FIELD_HEIGHT;
+use super::previews::Look;
 
 pub fn mark() -> HighlightStyle {
     HighlightStyle {
@@ -21,7 +19,7 @@ pub fn mark() -> HighlightStyle {
     }
 }
 
-/// Fills a place with a photo. A cutout is shown whole, on the opposite of its own brightness.
+/// A cutout is shown whole, on the opposite of its own brightness.
 pub fn picture_in(
     place: Div,
     picture: Arc<RenderImage>,
@@ -37,7 +35,6 @@ pub fn picture_in(
     }
 }
 
-/// A mark that slides along the bottom of the field while files are read.
 pub fn reading_line(inset: f32) -> Div {
     div()
         .absolute()

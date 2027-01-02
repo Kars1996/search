@@ -54,7 +54,6 @@ impl Time {
     }
 }
 
-/// The least number of bytes of a file, and how the panel calls it.
 pub const SIZES: [(u64, &str); 4] = [
     (0, "Any size"),
     (1 << 20, "Over 1 MB"),
@@ -62,13 +61,11 @@ pub const SIZES: [(u64, &str); 4] = [
     (1 << 30, "Over 1 GB"),
 ];
 
-/// Everything that narrows or orders a search besides its text.
 #[derive(Clone, Default, PartialEq)]
 pub struct Filters {
     pub kind: Option<Kind>,
     pub time: Time,
     pub at_least: u64,
-    /// Only files somewhere inside this folder.
     pub folder: Option<PathBuf>,
     pub sort: Sort,
 }
@@ -92,7 +89,7 @@ impl Filters {
         })
     }
 
-    /// Whether files are left out. The order leaves out nothing.
+    /// The order doesn't count, because it leaves out no files.
     pub fn is_narrow(&self) -> bool {
         let widest = Filters {
             sort: self.sort,
@@ -100,14 +97,6 @@ impl Filters {
         };
         *self != widest
     }
-}
-
-/// The name that goes with a value in one of the lists above.
-pub fn name_of<T: PartialEq>(choices: &[(T, &'static str)], value: &T) -> &'static str {
-    choices
-        .iter()
-        .find_map(|(choice, name)| (choice == value).then_some(*name))
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

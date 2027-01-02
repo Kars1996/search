@@ -1,7 +1,4 @@
-//! Brings an index up to date with what changed on the drives since it was made.
-
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::Mutex;
 
 use rayon::prelude::*;
@@ -12,18 +9,22 @@ use crate::journal::Position;
 use crate::kind::Kind;
 use crate::scan::{Batch, Folder, Listing, Scan};
 
-/// What changed, ready to go into the index it was made from.
 #[derive(Default)]
 pub struct Changes {
     added: Vec<Batch>,
     removed: Vec<Id>,
-    /// The new size and date of a file.
-    edited: Vec<(Id, u64, u32)>,
+    edited: Vec<Edit>,
     positions: Vec<Option<Position>>,
 }
 
+struct Edit {
+    id: Id,
+    size: u64,
+    modified: u32,
+}
+
 impl Changes {
-    /// Whether no file is different. The index still has to take it, to know where to go on.
+    /// The index still has to take empty changes, to know where to go on.
     pub fn is_empty(&self) -> bool {
         self.added.is_empty() && self.removed.is_empty() && self.edited.is_empty()
     }
@@ -33,33 +34,24 @@ impl Changes {
 #[derive(Debug)]
 pub struct LostTrack;
 
-impl fmt::Display for LostTrack {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str("the change journal no longer has every change")
-    }
-}
-
-impl std::error::Error for LostTrack {}
-
 /// The entries of one folder in the index, by name.
 type Known<'a> = HashMap<&'a [u8], Id>;
 
 impl Index {
-    /// Looks up which folders changed and lists those again.
     pub fn changes(&self) -> Result<Changes, LostTrack> {
         let mut changes = Changes::default();
-        // The root of each changed folder, in the place of its id.
+        // Each changed folder, with the number of its root.
         let mut changed: HashMap<Id, usize> = HashMap::new();
-        for (root, facts) in self.roots.iter().enumerate() {
-            let mut position = facts.position;
+        for (place, root) in self.roots.iter().enumerate() {
+            let mut position = root.position;
             if let Some(position) = &mut position {
                 let folders = position
-                    .advance(&self.path(root as Id))
+                    .advance(&self.path(place as Id))
                     .map_err(|_| LostTrack)?;
                 let ids = folders
                     .iter()
-                    .flat_map(|number| facts.folders.with_number(*number));
-                changed.extend(ids.map(|id| (id, root)));
+                    .flat_map(|number| root.folders.with_number(*number));
+                changed.extend(ids.map(|id| (id, place)));
             }
             changes.positions.push(position);
         }
@@ -67,13 +59,13 @@ impl Index {
             return Ok(changes);
         }
 
-        let known = self.entries_of(&changed);
+        let mut known = self.entries_of(&changed);
         let scan = Scan::new(&self.rules, self.len() as Id);
-        let found = Mutex::new((Vec::new(), Vec::new()));
+        let found = Mutex::new(&mut changes);
         rayon::scope(|scope| {
             for (id, root) in &changed {
                 let (scan, found) = (&scan, &found);
-                let known = known.get(id).cloned().unwrap_or_default();
+                let known = known.remove(id).unwrap_or_default();
                 scope.spawn(move |scope| {
                     let folder = Folder {
                         id: *id,
@@ -87,15 +79,13 @@ impl Index {
                     if let Some((removed, edited)) = compared {
                         scan.add(folder, listing, scope);
                         let mut found = found.lock().unwrap_or_else(|lock| lock.into_inner());
-                        found.0.extend(removed);
-                        found.1.extend(edited);
+                        found.removed.extend(removed);
+                        found.edited.extend(edited);
                     }
                 });
             }
         });
         changes.added = scan.into_batches();
-        (changes.removed, changes.edited) =
-            found.into_inner().unwrap_or_else(|lock| lock.into_inner());
         Ok(changes)
     }
 
@@ -123,15 +113,14 @@ impl Index {
         known
     }
 
-    /// Lists a folder, puts what is new into `listing`, and returns what was removed and edited.
-    #[expect(clippy::type_complexity)]
+    /// Puts what is new into `listing`, and returns what was removed and edited.
     fn compare(
         &self,
         scan: &Scan,
         folder: &Folder,
         mut known: Known,
         listing: &mut Listing,
-    ) -> Option<(Vec<Id>, Vec<(Id, u64, u32)>)> {
+    ) -> Option<(Vec<Id>, Vec<Edit>)> {
         let folders = &self.roots[folder.root].folders;
         let mut edited = Vec::new();
         scan.list(folder, listing, |name, entry| {
@@ -147,7 +136,11 @@ impl Index {
             }
             known.remove(name);
             if (entry.size, entry.modified) != (self.size(id), self.modified(id)) {
-                edited.push((id, entry.size, entry.modified));
+                edited.push(Edit {
+                    id,
+                    size: entry.size,
+                    modified: entry.modified,
+                });
             }
             false
         })
@@ -155,11 +148,11 @@ impl Index {
         Some((known.into_values().collect(), edited))
     }
 
-    /// Puts in what `changes` found. Nothing else may have changed the index in between.
+    /// Nothing else may have changed the index since `changes` was made.
     pub fn apply(&mut self, changes: Changes) {
-        for (id, size, modified) in changes.edited {
-            self.sizes[id as usize] = size;
-            self.modified[id as usize] = modified;
+        for edit in changes.edited {
+            self.sizes[edit.id as usize] = edit.size;
+            self.modified[edit.id as usize] = edit.modified;
         }
         let mut lost_folder = false;
         for id in changes.removed {

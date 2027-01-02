@@ -2,9 +2,9 @@ use std::path::Path;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
+use jiff::{SignedDuration, Timestamp, Zoned};
 
-/// The end of a file name, short enough for the small square in front of it.
+/// At most four letters, to fit in the small square of a row.
 pub fn extension(name: &str) -> String {
     match name.rsplit_once('.') {
         Some((_, end)) => end.chars().take(4).collect(),
@@ -12,7 +12,7 @@ pub fn extension(name: &str) -> String {
     }
 }
 
-/// A folder without the part that all of your own folders start with.
+/// The path, without your home folder in front.
 pub fn folder(path: &Path) -> String {
     short_folder(path, std::env::home_dir().as_deref())
 }
@@ -25,20 +25,17 @@ fn short_folder(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
+fn local_time(unix_seconds: u32) -> Zoned {
+    let time = Timestamp::UNIX_EPOCH + SignedDuration::from_secs(unix_seconds.into());
+    time.to_zoned(TimeZone::system())
+}
+
 pub fn date(unix_seconds: u32) -> String {
-    let changed = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_secs(unix_seconds.into());
-    day(
-        changed.to_zoned(TimeZone::system()).date(),
-        Zoned::now().date(),
-    )
+    day(local_time(unix_seconds).date(), Zoned::now().date())
 }
 
 pub fn month(unix_seconds: u32) -> String {
-    let changed = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_secs(unix_seconds.into());
-    changed
-        .to_zoned(TimeZone::system())
-        .strftime("%B %Y")
-        .to_string()
+    local_time(unix_seconds).strftime("%B %Y").to_string()
 }
 
 pub fn size(bytes: u64) -> String {
@@ -58,7 +55,6 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// A number with a comma after every three digits.
 pub fn count(number: usize) -> String {
     let digits = number.to_string();
     let mut text = String::new();

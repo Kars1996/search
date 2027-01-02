@@ -1,5 +1,3 @@
-//! The top of the panel: what it is dragged by, the filters and the window buttons.
-
 use std::time::Instant;
 
 use gpui::{
@@ -8,11 +6,11 @@ use gpui::{
 };
 
 use crate::assets;
-use crate::parts::{icon, round};
+use crate::parts::{icon, name_of, round};
 use crate::settings_window;
 use crate::theme;
 
-use super::filters::{KINDS, SIZES, SORTS, TIMES, name_of};
+use super::filters::{KINDS, SIZES, SORTS, TIMES};
 use super::layout::Layout;
 use super::menu::Menu;
 use super::{Hold, Launcher};
@@ -36,7 +34,7 @@ impl Launcher {
                         launcher.toggle_full(window, cx);
                     } else if !launcher.is_full {
                         let mouse = event.position;
-                        launcher.take(
+                        launcher.start_drag(
                             Hold::Panel(point(
                                 f32::from(mouse.x) - launcher.offset.x,
                                 f32::from(mouse.y) - launcher.offset.y,
@@ -61,11 +59,14 @@ impl Launcher {
             .text_size(px(16.))
             .font_weight(FontWeight::MEDIUM)
             .child(self.render_kinds(layout, now, cx))
-            .children([
-                dropdown(name_of(&TIMES, &filters.time), Menu::Time, layout, cx),
-                dropdown(name_of(&SIZES, &filters.at_least), Menu::Size, layout, cx),
-                dropdown(name_of(&SORTS, &filters.sort), Menu::Sort, layout, cx),
-            ])
+            .children(
+                [
+                    ("time", name_of(&TIMES, &filters.time), Menu::Time),
+                    ("size", name_of(&SIZES, &filters.at_least), Menu::Size),
+                    ("sort", name_of(&SORTS, &filters.sort), Menu::Sort),
+                ]
+                .map(|(id, name, menu)| dropdown(id, name, menu, layout, cx)),
+            )
             .child(
                 div()
                     .absolute()
@@ -75,12 +76,13 @@ impl Launcher {
                     .flex()
                     .child(window_button(
                         assets::SETTINGS,
+                        18.,
                         |_, _, cx| settings_window::open(cx),
                         cx,
                     ))
-                    .child(window_button(assets::SHRINK, Launcher::shrink, cx))
-                    .child(window_button(assets::FILL, Launcher::toggle_full, cx))
-                    .child(window_button(assets::CLOSE, Launcher::close, cx)),
+                    .child(window_button(assets::SHRINK, 12., Launcher::shrink, cx))
+                    .child(window_button(assets::FILL, 12., Launcher::toggle_full, cx))
+                    .child(window_button(assets::CLOSE, 12., Launcher::close, cx)),
             )
     }
 
@@ -119,15 +121,16 @@ impl Launcher {
 }
 
 fn dropdown(
+    id: &'static str,
     name: &'static str,
     menu: Menu,
     layout: Layout,
     cx: &mut Context<Launcher>,
 ) -> Stateful<Div> {
-    let place = layout.dropdown(menu);
-    place
+    layout
+        .dropdown(menu)
         .place(div())
-        .id(("dropdown", place.left as usize))
+        .id(id)
         .occlude()
         .flex()
         .items_center()
@@ -146,11 +149,12 @@ fn dropdown(
 
 fn window_button(
     path: &'static str,
+    icon_size: f32,
     run: fn(&mut Launcher, &mut Window, &mut Context<Launcher>),
     cx: &mut Context<Launcher>,
 ) -> Stateful<Div> {
     round(44.)
         .id(path)
-        .child(icon(path, if path == assets::SETTINGS { 18. } else { 12. }))
+        .child(icon(path, icon_size))
         .on_click(cx.listener(move |launcher, _, window, cx| run(launcher, window, cx)))
 }

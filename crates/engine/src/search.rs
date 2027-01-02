@@ -27,9 +27,9 @@ pub struct Query {
     pub kind: Option<Kind>,
     /// Only files somewhere below this folder.
     pub folder: Option<Id>,
-    /// Only files that changed at this time or later, in seconds since 1970.
+    /// In seconds since 1970.
     pub since: Option<u32>,
-    /// Only files of at least this many bytes.
+    /// In bytes.
     pub at_least: u64,
     pub sort: Sort,
 }
@@ -41,7 +41,7 @@ fn words(text: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The parts of a name to mark for a search, as byte ranges in order.
+/// Byte ranges of `name`, in order and without overlap.
 pub fn highlights(name: &str, text: &str) -> Vec<Range<usize>> {
     let folded = fold(name);
     let mut found: Vec<Range<usize>> = words(text)
@@ -67,7 +67,6 @@ fn by_key(ids: &[Id], key: impl Fn(Id) -> u64 + Sync) -> Vec<Id> {
 }
 
 impl Index {
-    /// Every file that matches, in order.
     pub fn search(&self, query: &Query) -> Vec<Id> {
         let words = words(&query.text);
         let finders: Vec<Finder> = words.iter().map(Finder::new).collect();
@@ -93,7 +92,8 @@ impl Index {
             let mut next = ids.start;
             while let Some(offset) = finder.find(&self.folded[at..end]) {
                 let hit = (at + offset) as u32;
-                let id = next + self.starts[next..=ids.end].partition_point(|s| *s <= hit) - 1;
+                let id =
+                    next + self.starts[next..=ids.end].partition_point(|start| *start <= hit) - 1;
                 found.push(id as Id);
                 next = id + 1;
                 at = self.starts[next] as usize;
@@ -119,7 +119,7 @@ impl Index {
             Some(wanted) => kind == wanted,
         };
         is_wanted
-            && !self.is_gone(id)
+            && !self.gone[id as usize]
             && query.since.is_none_or(|since| self.modified(id) >= since)
             && self.size(id) >= query.at_least
             && query
@@ -142,17 +142,18 @@ impl Index {
             Sort::Newest => by_key(&found, newest),
             Sort::Largest => by_key(&found, |id| !self.size(id)),
             Sort::Name => {
-                found.par_sort_unstable_by(|a, b| self.by_name(*a, *b));
+                found.par_sort_unstable_by(|one, other| self.by_name(*one, *other));
                 found
             }
         }
     }
 
-    fn by_name(&self, a: Id, b: Id) -> Ordering {
-        self.folded_name(a).cmp(self.folded_name(b)).then(a.cmp(&b))
+    fn by_name(&self, one: Id, other: Id) -> Ordering {
+        let names = self.folded_name(one).cmp(self.folded_name(other));
+        names.then(one.cmp(&other))
     }
 
-    /// How far a file is from what was typed. Lower is better.
+    /// Lower is better.
     fn distance(&self, id: Id, first_word: Option<&Vec<u8>>) -> u8 {
         let background = if self.background[id as usize] { 4 } else { 0 };
         let Some(word) = first_word else {

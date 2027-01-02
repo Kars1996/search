@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 /// Makes each file as many bytes long as its place in the list, and each newer than the last.
 fn folder_with(files: &[&str]) -> TempDir {
-    let folder = tempfile::Builder::new().prefix("files").tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
     for (place, name) in files.iter().enumerate() {
         let path = folder.path().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -207,7 +207,7 @@ fn finds_the_same_files_when_the_work_is_split() {
     let index = read(&folder);
     assert_eq!(index.search(&Query::default()).len(), 35_000);
     let found = index.search(&text("77"));
-    let expected = (0..35_000).filter(|n: &i32| n.to_string().contains("77"));
+    let expected = (0..35_000).filter(|number: &i32| number.to_string().contains("77"));
     assert_eq!(found.len(), expected.count());
 }
 
@@ -257,9 +257,10 @@ fn finds_a_folder_by_its_path() {
         ..Query::default()
     };
     assert_eq!(names(&index, index.search(&inside)), ["b.rs"]);
-    assert_eq!(
-        index.folder(folder.path()).map(|id| index.parent(id)),
-        Some(None)
-    );
+    // Windows writes a drive as `C:\`, with a backslash at the end.
+    for top in [folder.path().into(), folder.path().join("")] {
+        let id = index.folder(&top).unwrap();
+        assert_eq!(index.parent(id), None);
+    }
     assert_eq!(index.folder(&folder.path().join("three")), None);
 }

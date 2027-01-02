@@ -6,18 +6,17 @@ use rayon::prelude::*;
 
 use crate::Kind;
 use crate::fold::{fold, fold_into};
-use crate::folder::wide_path;
+use crate::folder::{folded_path, wide_path};
 use crate::journal::Position;
-use crate::rules::{Place, Rule, Rules};
+use crate::rules::{Place, Rule, Rules, is_background};
 use crate::scan::Batch;
 
-/// The place of a file or folder in the index.
 pub type Id = u32;
 
 /// Marks a drive or start folder, which has no parent in the index.
 pub(crate) const NO_PARENT: Id = Id::MAX;
 
-/// Ends each name in the text. No file name can contain it.
+/// No file name can contain it.
 pub(crate) const END: u8 = 0;
 
 /// Every name in one long text, with the facts about each in columns next to it. A search reads
@@ -35,14 +34,13 @@ pub struct Index {
     pub(crate) sizes: Vec<u64>,
     pub(crate) modified: Vec<u32>,
     pub(crate) kinds: Vec<Kind>,
-    /// True for what Windows and apps keep for themselves. Your own files come before these.
+    /// Kept to work out `background` again when the rules change.
     pub(crate) hidden: Vec<bool>,
     pub(crate) background: Vec<bool>,
-    /// True for what was removed from the drive.
+    /// Removed from the drive, or skipped by newer rules.
     pub(crate) gone: Vec<bool>,
-    /// The drives or folders that were read. They have the first ids, in the same order.
+    /// They have the first ids, in the same order.
     pub(crate) roots: Vec<Root>,
-    /// The rules that the drives were read with.
     pub(crate) rules: Rules,
 }
 
@@ -50,15 +48,6 @@ pub(crate) struct Root {
     pub(crate) folders: Folders,
     /// The index has every change before this place. Some drives keep no journal.
     pub(crate) position: Option<Position>,
-}
-
-impl Root {
-    pub(crate) fn new(position: Option<Position>) -> Root {
-        Root {
-            folders: Folders::default(),
-            position,
-        }
-    }
 }
 
 /// The folders of a drive by the number that the file system gave them.
@@ -114,7 +103,6 @@ impl Index {
         }
     }
 
-    /// Whether this index is of these folders and has these rules.
     pub fn is_of(&self, roots: &[PathBuf], rules: &[Rule]) -> bool {
         self.has_roots(roots) && self.rules.list() == rules
     }
@@ -141,18 +129,15 @@ impl Index {
                 continue;
             }
             let place = if self.kinds[id] == Kind::Folder {
-                rules.place_of(&self.folded[self.range(id as Id)], || {
-                    let around = self.path(parent).display().to_string();
-                    fold(around.trim_end_matches('\\'))
+                rules.place_of(self.folded_name(id as Id), || {
+                    folded_path(&wide_path(&self.path(parent)))
                 })
             } else {
                 None
             };
             self.gone[id] |= place == Some(Place::Skip);
-            self.background[id] = match place {
-                Some(place) => place == Place::Last,
-                None => self.background[parent as usize] || self.hidden[id],
-            };
+            let is_in_background = self.background[parent as usize];
+            self.background[id] = is_background(place, is_in_background, self.hidden[id]);
         }
         self.forget_gone_folders();
         self.rules = rules;
@@ -165,7 +150,7 @@ impl Index {
         }
     }
 
-    /// Whether every drive keeps a journal. Without one, only a new scan finds what changed.
+    /// Without a journal, only a new scan finds what changed.
     pub fn has_journals(&self) -> bool {
         self.roots.iter().all(|root| root.position.is_some())
     }
@@ -176,7 +161,7 @@ impl Index {
         positions.map(|position| position.next as u64).sum()
     }
 
-    /// Adds what a scan found. The first batch has to start where the index ends.
+    /// The first batch has to start where the index ends.
     pub(crate) fn append(&mut self, mut batches: Vec<Batch>) {
         batches.sort_unstable_by_key(|batch| batch.first);
         let count: usize = batches.iter().map(|batch| batch.entries.len()).sum();
@@ -232,11 +217,6 @@ impl Index {
         self.parents.len()
     }
 
-    /// Whether a file was removed after it was found.
-    pub fn is_gone(&self, id: Id) -> bool {
-        self.gone[id as usize]
-    }
-
     /// Whether a quarter of the places belong to removed files. Saving the index and loading it
     /// again leaves those out.
     pub fn is_worn(&self) -> bool {
@@ -263,7 +243,7 @@ impl Index {
 
     fn os_name(&self, id: Id) -> OsString {
         // SAFETY: `names` only holds the encoded bytes of whole `OsString`s, each between two
-        // starts, and it never leaves this process.
+        // starts. They come from a scan, or from a file that `save` wrote and whose checksum matched.
         unsafe { OsString::from_encoded_bytes_unchecked(self.name_bytes(id).to_vec()) }
     }
 
@@ -288,20 +268,18 @@ impl Index {
         Some(self.parents[id as usize]).filter(|parent| *parent != NO_PARENT)
     }
 
-    /// The folder of a file, then the folder of that one, up to the drive.
     pub(crate) fn ancestors(&self, id: Id) -> impl Iterator<Item = Id> + '_ {
         std::iter::successors(self.parent(id), |parent| self.parent(*parent))
     }
 
-    /// The folder with this path, if it is in the index.
     pub fn folder(&self, path: &Path) -> Option<Id> {
-        let is_same = |id: Id| self.path(id).as_os_str().eq_ignore_ascii_case(path);
+        let wanted = folded_path(&wide_path(path));
         let name = fold(&path.file_name().unwrap_or_default().to_string_lossy());
         (0..self.len() as Id).into_par_iter().find_any(|id| {
             self.kind(*id) == Kind::Folder
                 && !self.gone[*id as usize]
                 && (self.folded_name(*id) == name || self.parent(*id).is_none())
-                && is_same(*id)
+                && folded_path(&wide_path(&self.path(*id))) == wanted
         })
     }
 

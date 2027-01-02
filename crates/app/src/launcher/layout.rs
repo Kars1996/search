@@ -18,6 +18,12 @@ const PANEL_RADIUS: f32 = 32.;
 /// The least room between the panel and the edge of the screen.
 const MARGIN: f32 = 16.;
 
+const LIST_TOP: f32 = 134.;
+const SIDE_TOP: f32 = 84.;
+const SIDE_WIDTH: f32 = 400.;
+/// The room between the preview and the edge of the panel.
+const SIDE_MARGIN: f32 = 24.;
+
 const DROPDOWN_WIDTH: f32 = 150.;
 const GAP: f32 = 8.;
 
@@ -48,7 +54,6 @@ impl Rect {
         }
     }
 
-    /// Puts an element here, inside its parent.
     pub fn place(self, element: Div) -> Div {
         element
             .absolute()
@@ -58,7 +63,7 @@ impl Rect {
             .h(px(self.height))
     }
 
-    /// The same place in dots on the screen.
+    /// The same place in physical pixels.
     pub fn in_dots(self, scale: f32) -> Bounds<i32> {
         let dots = |length: f32| (length * scale).round() as i32;
         Bounds::new(
@@ -127,12 +132,13 @@ impl Layout {
         point(offset.x.clamp(-wide, wide), offset.y.clamp(-high, high))
     }
 
-    /// The pill or the panel as it is when it stands still, in the frame of this moment.
-    pub fn settled(self, is_panel: bool) -> Layout {
-        Layout {
-            turn: if is_panel { 1. } else { 0. },
-            ..self
-        }
+    /// How it is laid out once it stands still, in the frame of this moment.
+    pub fn as_pill(self) -> Layout {
+        Layout { turn: 0., ..self }
+    }
+
+    pub fn as_panel(self) -> Layout {
+        Layout { turn: 1., ..self }
     }
 
     pub fn is_pill(self) -> bool {
@@ -171,12 +177,11 @@ impl Layout {
         ((self.turn - 0.94) / 0.06).clamp(0., 1.)
     }
 
-    /// How visible things are that only the pill has.
     pub fn pill_only(self) -> f32 {
         (1. - self.turn * 4.).clamp(0., 1.)
     }
 
-    /// How visible the preview next to the list is. It waits until the list has made room.
+    /// Waits until the list has made room.
     pub fn side_only(self) -> f32 {
         ((self.turn - 0.7) / 0.3).clamp(0., 1.)
     }
@@ -199,7 +204,6 @@ impl Layout {
         Rect::new(24., 20., (self.frame.width - rest).min(560.), 52.)
     }
 
-    /// The button that opens a menu.
     pub fn dropdown(self, menu: Menu) -> Rect {
         let place = match menu {
             Menu::Time => 0.,
@@ -223,7 +227,12 @@ impl Layout {
             frame.width - 2. * PADDING,
             frame.height - FIELD_HEIGHT,
         );
-        let panel = Rect::new(16., 134., frame.width - 452., frame.height - 134.);
+        let panel = Rect::new(
+            16.,
+            LIST_TOP,
+            self.side().left - 28.,
+            frame.height - LIST_TOP,
+        );
         Rect {
             width: mix(pill.width, panel.width, (self.rows_turn() / 0.6).min(1.)),
             ..pill.mix(panel, self.turn)
@@ -243,11 +252,16 @@ impl Layout {
 
     /// The preview in the panel.
     pub fn side(self) -> Rect {
-        Rect::new(self.frame.width - 424., 84., 400., self.frame.height - 108.)
+        Rect::new(
+            self.frame.width - SIDE_WIDTH - SIDE_MARGIN,
+            SIDE_TOP,
+            SIDE_WIDTH,
+            self.frame.height - SIDE_TOP - SIDE_MARGIN,
+        )
     }
 }
 
-/// How far the knob is along a rail, from 0 to 1, when the mouse holds it at `mouse`.
+/// From 0 at the top of the rail to 1 at the bottom.
 pub fn knob_part(rail: Rect, mouse: f32) -> f32 {
     ((mouse - rail.top - KNOB_HEIGHT / 2.) / (rail.height - KNOB_HEIGHT)).clamp(0., 1.)
 }

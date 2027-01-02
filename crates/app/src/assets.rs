@@ -12,7 +12,6 @@ pub const SHRINK: &str = "shrink.svg";
 pub const FILL: &str = "fill.svg";
 pub const CLOSE: &str = "close.svg";
 
-/// The icons, which are part of the program.
 pub struct Assets;
 
 impl AssetSource for Assets {

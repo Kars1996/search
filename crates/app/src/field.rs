@@ -1,4 +1,4 @@
-//! The one-line text field. GPUI passes typed text on and leaves the field itself to the app.
+//! GPUI has no text field of its own, so this is one.
 
 use std::ops::Range;
 
@@ -113,7 +113,6 @@ impl Field {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.composing = None;
         self.replace(0..self.text.len(), "", cx);
     }
 
@@ -146,6 +145,7 @@ impl Field {
         let text = [&self.text[..range.start], new, &self.text[range.end..]].concat();
         let changed = text != *self.text;
         self.text = text.into();
+        self.composing = None;
         self.move_to(range.start + new.len(), cx);
         if changed {
             cx.emit(Changed);
@@ -230,8 +230,7 @@ impl Field {
         units(range.start)..units(range.end)
     }
 
-    /// The text that new text takes the place of.
-    fn target(&self, range: Option<Range<usize>>) -> Range<usize> {
+    fn range_to_replace(&self, range: Option<Range<usize>>) -> Range<usize> {
         range
             .map(|range| self.byte_range(&range))
             .or_else(|| self.composing.clone())
@@ -295,8 +294,7 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = self.target(range);
-        self.composing = None;
+        let target = self.range_to_replace(range);
         self.replace(target, text, cx);
     }
 
@@ -308,7 +306,7 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = self.target(range);
+        let target = self.range_to_replace(range);
         let start = target.start;
         self.replace(target, text, cx);
         self.composing = (!text.is_empty()).then(|| start..start + text.len());
@@ -327,7 +325,7 @@ impl EntityInputHandler for Field {
     ) -> Option<Bounds<Pixels>> {
         let line = self.line.as_ref().filter(|line| line.text == self.text)?;
         let range = self.byte_range(&range);
-        Some(part_of(line, bounds, range))
+        Some(bounds_of(line, bounds, range))
     }
 
     fn character_index_for_point(
@@ -341,8 +339,7 @@ impl EntityInputHandler for Field {
     }
 }
 
-/// The box around some letters of the line.
-fn part_of(line: &ShapedLine, bounds: Bounds<Pixels>, range: Range<usize>) -> Bounds<Pixels> {
+fn bounds_of(line: &ShapedLine, bounds: Bounds<Pixels>, range: Range<usize>) -> Bounds<Pixels> {
     Bounds::from_corners(
         point(bounds.left() + line.x_for_index(range.start), bounds.top()),
         point(bounds.left() + line.x_for_index(range.end), bounds.bottom()),
@@ -548,10 +545,10 @@ impl Element for Line {
         window.handle_input(&focus, handler, cx);
         let is_focused = focus.is_focused(window);
         if is_focused && !selected.is_empty() {
-            let selection = part_of(line, bounds, selected.clone());
+            let selection = bounds_of(line, bounds, selected.clone());
             window.paint_quad(fill(selection, rgba(theme::SELECTION)));
         }
-        // A glyph that can't be drawn leaves a gap, and the rest of the line still works.
+        // When a glyph can't be drawn, the line ends there.
         let _ = line.paint(
             bounds.origin,
             window.line_height(),

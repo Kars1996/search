@@ -15,7 +15,7 @@ struct Followed {
 
 impl Followed {
     fn new(files: &[&str]) -> Followed {
-        let folder = tempfile::Builder::new().prefix("files").tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
         for name in files {
             write(&folder, name, "");
         }
@@ -141,7 +141,6 @@ fn a_saved_index_goes_on_where_it_stopped() {
     assert_eq!(followed.files(), files);
 }
 
-/// The names of every file, best match first.
 fn order(index: &Index) -> Vec<String> {
     let found = index.search(&Query {
         text: "file".into(),

@@ -28,7 +28,6 @@ impl Default for Scroll {
 }
 
 impl Scroll {
-    /// How far a list can scroll.
     pub fn most(rows: usize, room: f32) -> f64 {
         (rows as f64 * f64::from(PANEL_ROW_HEIGHT) + END - f64::from(room)).max(0.)
     }
@@ -46,7 +45,6 @@ impl Scroll {
         self.rest = Motion::still(0.);
     }
 
-    /// Moves by a distance and glides there when the mouse wheel jumps.
     pub fn by(&mut self, distance: f32, most: f64, glides: bool, now: Instant) {
         let at = self.at(now);
         self.to = (self.to + f64::from(distance)).clamp(0., most);
@@ -75,7 +73,6 @@ impl Scroll {
         }
     }
 
-    /// The rows that are at least partly in view.
     pub fn rows(&self, rows: usize, room: f32, now: Instant) -> Range<usize> {
         let height = f64::from(PANEL_ROW_HEIGHT);
         let first = (self.at(now) / height) as usize;
@@ -83,7 +80,6 @@ impl Scroll {
         first.min(rows)..(first + count).min(rows)
     }
 
-    /// The top of a row in the list.
     pub fn top_of(&self, row: usize, now: Instant) -> f32 {
         (row as f64 * f64::from(PANEL_ROW_HEIGHT) - self.at(now)) as f32
     }

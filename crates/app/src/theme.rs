@@ -26,7 +26,7 @@ pub const CHIP: u32 = 0x2a2a2e;
 pub const CAP_EDGE: u32 = 0xa2a8b4;
 pub const KNOB: u32 = 0x3a3a41;
 
-/// The colour that lies `part` of the way from one `0xRRGGBB` to another.
+/// Takes and returns `0xRRGGBB`.
 pub fn mix(from: u32, to: u32, part: f32) -> u32 {
     [16, 8, 0].into_iter().fold(0, |color, shift| {
         let channel = |color: u32| (color >> shift & 0xff) as f32;

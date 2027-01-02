@@ -7,7 +7,6 @@ mod launcher;
 mod library;
 mod motion;
 mod parts;
-mod previews;
 mod settings;
 mod settings_window;
 mod system;

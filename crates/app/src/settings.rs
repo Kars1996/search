@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::system::{self, Shortcut};
 
-/// What you can change. It is kept in a file, where a missing value gets its default.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -42,7 +41,6 @@ impl Default for Settings {
     }
 }
 
-/// The folder where Marker keeps its files.
 pub fn folder() -> io::Result<PathBuf> {
     let folder = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
     Ok(PathBuf::from(folder).join("Marker"))
@@ -53,7 +51,7 @@ fn file() -> io::Result<PathBuf> {
 }
 
 impl Settings {
-    /// Reads the file. One that can't be read stays there under another name, to repair by hand.
+    /// A file with mistakes in it is kept under another name, to repair by hand.
     pub fn load(cx: &mut App) {
         let settings = match file().and_then(fs::read) {
             Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|error| {
@@ -65,7 +63,7 @@ impl Settings {
             }),
             Err(_) => Settings::default(),
         };
-        settings.shortcut.use_it();
+        settings.shortcut.make_current();
         cx.set_global(settings);
     }
 
@@ -76,7 +74,7 @@ impl Settings {
     pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
         cx.update_global(|settings: &mut Settings, _| {
             change(settings);
-            settings.shortcut.use_it();
+            settings.shortcut.make_current();
             if let Err(error) = settings.save() {
                 eprintln!("Marker can't save its settings: {error}");
             }
@@ -91,14 +89,12 @@ impl Settings {
         fs::rename(unfinished, file)
     }
 
-    /// The drives to search.
     pub fn drives(&self) -> Vec<PathBuf> {
         let mut drives = system::drives();
         drives.retain(|drive| !self.left_out_drives.contains(drive));
         drives
     }
 
-    /// Gives a folder a rule, in the place of the one it has.
     pub fn set_rule(&mut self, folder: &str, place: Place) {
         let folder = folder.trim().trim_end_matches('\\');
         if folder.is_empty() {

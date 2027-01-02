@@ -1,5 +1,3 @@
-//! The icon next to the clock.
-
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -27,8 +25,7 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// Explorer sends this when it starts again, and has then lost the icon.
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 
-/// Shows the icon. The thread that calls this has to read its messages for as long as the icon is
-/// there.
+/// The thread that calls this has to read its messages for as long as the icon is there.
 pub fn show() -> Result<()> {
     // SAFETY: the class and the window have static names, and `on_message` has the signature that
     // the class needs.
@@ -62,7 +59,7 @@ pub fn show() -> Result<()> {
     Ok(())
 }
 
-fn facts(window: HWND) -> NOTIFYICONDATAW {
+fn icon_of(window: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: window,
@@ -75,7 +72,7 @@ fn add_icon(window: HWND) {
     let mut icon = NOTIFYICONDATAW {
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: FROM_ICON,
-        ..facts(window)
+        ..icon_of(window)
     };
     for (to, from) in icon.szTip.iter_mut().zip("Marker".encode_utf16()) {
         *to = from;
@@ -95,7 +92,7 @@ fn add_icon(window: HWND) {
 pub fn hide() {
     let window = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
     // SAFETY: Windows looks the icon up by its window and number, and ignores one it doesn't know.
-    let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &facts(window)) };
+    let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &icon_of(window)) };
 }
 
 unsafe extern "system" fn on_message(

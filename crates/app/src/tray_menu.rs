@@ -1,5 +1,3 @@
-//! The menu of the icon next to the clock.
-
 use gpui::{
     App, Bounds, Context, IntoElement, Render, Window, WindowBackgroundAppearance, WindowBounds,
     WindowKind, WindowOptions, prelude::*, px, rgb, size,
@@ -34,7 +32,6 @@ const ITEMS: [Item; 3] = [
 
 struct TrayMenu;
 
-/// Opens the menu above the mouse. It closes when you click somewhere else.
 pub fn open(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(WIDTH), px(menu_height(ITEMS.len()))), cx);
     let options = WindowOptions {
@@ -52,7 +49,7 @@ pub fn open(cx: &mut App) {
         let window = cx
             .open_window(options, |_, cx| cx.new(|_| TrayMenu))
             .await?;
-        let overlay = window.update(cx, |_, window, _| Overlay::of(window))?;
+        let overlay = window.update(cx, |_, window, _| Overlay::without_frame(window))?;
         if let Some(overlay) = overlay {
             overlay.show_at_mouse();
         }

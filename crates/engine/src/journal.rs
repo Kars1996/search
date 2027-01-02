@@ -17,7 +17,6 @@ use crate::folder::{OpenFolder, wide_path};
 
 const BUFFER_BYTES: usize = 256 * 1024;
 
-/// A place in the journal of one drive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position {
     /// Windows gives a journal another number when it starts a new one.
@@ -50,19 +49,19 @@ fn call<I, O>(drive: HANDLE, code: u32, input: Option<&I>, output: &mut [O]) -> 
     Ok(written as usize)
 }
 
-fn facts(drive: &OpenFolder) -> io::Result<USN_JOURNAL_DATA_V0> {
-    let mut facts = [USN_JOURNAL_DATA_V0::default()];
-    call::<(), _>(drive.0, FSCTL_QUERY_USN_JOURNAL, None, &mut facts)?;
-    Ok(facts[0])
+fn query(drive: &OpenFolder) -> io::Result<USN_JOURNAL_DATA_V0> {
+    let mut journal = [USN_JOURNAL_DATA_V0::default()];
+    call::<(), _>(drive.0, FSCTL_QUERY_USN_JOURNAL, None, &mut journal)?;
+    Ok(journal[0])
 }
 
 impl Position {
     /// The end of the journal of the drive that `path` is on.
     pub fn now(path: &Path) -> Option<Position> {
-        let facts = facts(&open_drive_of(path).ok()?).ok()?;
+        let journal = query(&open_drive_of(path).ok()?).ok()?;
         Some(Position {
-            journal: facts.UsnJournalID,
-            next: facts.NextUsn,
+            journal: journal.UsnJournalID,
+            next: journal.NextUsn,
         })
     }
 
@@ -71,14 +70,14 @@ impl Position {
     /// Fails when the journal no longer goes back this far.
     pub fn advance(&mut self, path: &Path) -> io::Result<HashSet<u64>> {
         let drive = open_drive_of(path)?;
-        let facts = facts(&drive)?;
-        if facts.UsnJournalID != self.journal || self.next < facts.FirstUsn {
+        let journal = query(&drive)?;
+        if journal.UsnJournalID != self.journal || self.next < journal.FirstUsn {
             return Err(io::ErrorKind::NotFound.into());
         }
         let mut folders = HashSet::new();
         // `u64` so that the records Windows writes are aligned.
         let mut buffer = vec![0u64; BUFFER_BYTES / 8];
-        while self.next < facts.NextUsn {
+        while self.next < journal.NextUsn {
             let input = READ_USN_JOURNAL_DATA_V0 {
                 StartUsn: self.next,
                 ReasonMask: u32::MAX,
@@ -100,7 +99,7 @@ impl Position {
     }
 }
 
-/// Reads the records after the first number, which is the place where the next read starts.
+/// The first number in the buffer is the place where the next read starts.
 fn add_folders(buffer: &[u64], written: usize, folders: &mut HashSet<u64>) {
     let mut at = size_of::<u64>();
     while at + size_of::<USN_RECORD_V2>() <= written {

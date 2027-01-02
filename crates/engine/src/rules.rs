@@ -1,23 +1,19 @@
-//! Which folders to leave out, and which to show after everything else.
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::fold::fold;
 
-/// What to do with the files in a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Place {
     Show,
-    /// Below every other result.
     Last,
     Skip,
 }
 
 impl Place {
-    /// The place that `place as u8` came from.
+    /// The reverse of `place as u8`.
     pub(crate) fn from_number(number: u8) -> Option<Place> {
         [Place::Show, Place::Last, Place::Skip]
             .get(usize::from(number))
@@ -25,8 +21,17 @@ impl Place {
     }
 }
 
+/// Whether something comes after every other result. Its own rule wins from what it is in.
+pub fn is_background(rule: Option<Place>, is_in_background: bool, is_hidden: bool) -> bool {
+    match rule {
+        Some(place) => place == Place::Last,
+        None => is_in_background || is_hidden,
+    }
+}
+
 /// A rule for one folder, or for every folder with the same name. It counts for everything inside,
-/// until a folder in there has a rule of its own.
+/// until a folder in there has a rule of its own. A skipped folder isn't read, so rules for folders
+/// in there do nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     /// A name such as `node_modules`, or a whole path.
@@ -49,17 +54,12 @@ impl Rule {
             None => (None, fold(folder)),
         }
     }
-
-    pub fn is_for_one_folder(&self) -> bool {
-        self.parts().0.is_some()
-    }
 }
 
 /// The folded path of the folder around the one that a rule is for. Without it, the rule is for
 /// every folder with the name.
 type Around = Option<Vec<u8>>;
 
-/// Rules by the folded name of their folder, to look up quickly.
 #[derive(Default)]
 pub(crate) struct Rules {
     list: Vec<Rule>,
@@ -83,8 +83,8 @@ impl Rules {
         &self.list
     }
 
-    /// The rule for a folder with this folded name. `around` gives the folded path of the folder
-    /// it is in, without a backslash at the end. A rule for one folder wins from one for a name.
+    /// Takes folded text, and `around` without a backslash at the end. A rule for one folder wins
+    /// from one for a name.
     pub fn place_of(&self, name: &[u8], around: impl FnOnce() -> Vec<u8>) -> Option<Place> {
         let rules = self.by_name.get(name)?;
         let for_name = rules.iter().find(|(around, _)| around.is_none());

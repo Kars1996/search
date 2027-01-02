@@ -11,7 +11,6 @@ use super::filters::{SIZES, SORTS, TIMES, Time};
 use super::layout::{Layout, Rect};
 use super::{Launcher, Mode};
 
-/// The least space between a menu and the edge of the panel or the screen.
 const MARGIN: f32 = 8.;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -75,15 +74,17 @@ impl Launcher {
                     item("Show in folder", false, Choice::Reveal),
                     item("Copy path", false, Choice::CopyPath),
                 ];
-                let file = self.file(self.picked);
-                let folder =
-                    file.as_ref()
-                        .and_then(|file| match self.found.index.read().kind(file.id) {
-                            Kind::Folder => Some(file.path.as_path()),
-                            _ => file.path.parent(),
-                        });
-                if let Some((folder, name)) =
-                    folder.and_then(|folder| Some((folder, folder.file_name()?)))
+                let Some(file) = self.file(self.picked) else {
+                    return items;
+                };
+                let is_folder = file.kind == Kind::Folder;
+                let folder = if is_folder {
+                    Some(file.path.as_path())
+                } else {
+                    file.path.parent()
+                };
+                if let Some(folder) = folder
+                    && let Some(name) = folder.file_name()
                 {
                     items.push(Item {
                         name: format!("Search in {}", name.display()).into(),
@@ -91,9 +92,7 @@ impl Launcher {
                         choice: Choice::SearchIn(folder.into()),
                     });
                 }
-                if let Some(file) = file
-                    && self.found.index.read().kind(file.id) == Kind::Folder
-                {
+                if is_folder {
                     let rule = |place| Choice::Rule(file.path.clone(), place);
                     items.push(item("Show this folder last", false, rule(Place::Last)));
                     items.push(item("Skip this folder", false, rule(Place::Skip)));
@@ -142,7 +141,7 @@ impl Launcher {
             }
         };
         let height = parts::menu_height(items.len());
-        // The window is only as large as the panel, and as the screen for the pill.
+        // While the panel is open, the rest of the window is cut off.
         let around = if self.mode == Mode::Panel {
             layout.frame
         } else {

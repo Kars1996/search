@@ -21,10 +21,9 @@ const UNWATCHED: Duration = Duration::from_secs(30);
 /// The least time between two readings of everything, for a drive whose journal keeps failing.
 const BETWEEN_READS: Duration = Duration::from_secs(10 * 60);
 
-/// Windows keeps the last 32 MB of changes on a drive. The saved list has to be newer than that.
+/// Well below the 32 MB of changes that Windows keeps on a drive by default.
 const SAVE_AFTER: u64 = 16 << 20;
 
-/// The index, shared between the searches and what keeps it up to date. An id stays the same file.
 #[derive(Clone, Default)]
 pub struct Files(Arc<RwLock<Index>>);
 
@@ -53,7 +52,6 @@ impl Files {
     }
 }
 
-/// Which folders the list should have.
 #[derive(Clone)]
 struct Wanted {
     drives: Vec<PathBuf>,
@@ -80,7 +78,6 @@ enum Outcome {
     Lost,
 }
 
-/// The list of files, and whether everything is being read.
 pub struct Library {
     files: Files,
     is_reading: bool,
@@ -126,7 +123,6 @@ impl Library {
         self.is_reading
     }
 
-    /// Follows changes closely while the list is on the screen.
     pub fn watch(&mut self, is_watched: bool) {
         self.is_watched = is_watched;
         if is_watched {
@@ -152,7 +148,7 @@ async fn follow(
 ) -> gpui::Result<()> {
     let wanted = cx.update(|cx| Wanted::now(cx));
     let saved = cx.background_spawn(async { load() }).await;
-    let mut is_lost = saved.as_ref().is_none_or(|index| !index.has_journals());
+    let mut must_read = saved.as_ref().is_none_or(|index| !index.has_journals());
     let has_saved = saved.is_some();
     let first = match saved {
         Some(index) => index,
@@ -161,7 +157,7 @@ async fn follow(
     library.update(cx, |library, cx| {
         library.saved = has_saved.then(|| first.journal_read());
         library.files = Files::new(first);
-        library.is_reading = is_lost;
+        library.is_reading = must_read;
         cx.notify();
     })?;
 
@@ -177,12 +173,13 @@ async fn follow(
         match outcome {
             Outcome::Same => {}
             Outcome::Changed => library.update(cx, |_, cx| cx.notify())?,
-            Outcome::Outdated => last_read = None,
-            Outcome::Lost => is_lost = true,
+            Outcome::Outdated => {
+                must_read = true;
+                last_read = None;
+            }
+            Outcome::Lost => must_read = true,
         }
-        let is_outdated = matches!(outcome, Outcome::Outdated);
-        let may_read = last_read.is_none_or(|last| last.elapsed() > BETWEEN_READS);
-        if is_outdated || is_lost && may_read {
+        if must_read && last_read.is_none_or(|last| last.elapsed() > BETWEEN_READS) {
             library.update(cx, |library, cx| {
                 library.is_reading = true;
                 cx.notify();
@@ -191,7 +188,7 @@ async fn follow(
                 .background_spawn(async move { read_folders(&wanted.drives, &wanted.rules) })
                 .await;
             last_read = Some(Instant::now());
-            is_lost = false;
+            must_read = false;
             library.update(cx, |library, cx| {
                 library.files = Files::new(index);
                 library.is_reading = false;
@@ -201,30 +198,7 @@ async fn follow(
             continue;
         }
 
-        let saved = library.read_with(cx, |library, _| library.saved)?;
-        let is_due = saved.is_some_and(|saved| {
-            let read = files.read().journal_read();
-            saved == 0 || read.abs_diff(saved) > SAVE_AFTER
-        });
-        if is_due {
-            let (read, smaller) = cx
-                .background_spawn(async move {
-                    let index = files.read();
-                    let saved = save(&index);
-                    let may_shrink = saved.is_ok() && index.is_worn();
-                    report(saved);
-                    let smaller = may_shrink.then(load).flatten();
-                    (index.journal_read(), smaller)
-                })
-                .await;
-            library.update(cx, |library, cx| {
-                library.saved = Some(read);
-                if let Some(smaller) = smaller {
-                    library.files = Files::new(smaller);
-                    cx.notify();
-                }
-            })?;
-        }
+        save_if_due(&library, files, cx).await?;
 
         let is_watched = library.read_with(cx, |library, _| library.is_watched)?;
         let pause = if is_watched { WATCHED } else { UNWATCHED };
@@ -233,7 +207,39 @@ async fn follow(
     }
 }
 
-/// Takes in the rules and what changed on the drives.
+/// Also loads the list again when many files in it are gone, which frees their memory.
+async fn save_if_due(
+    library: &WeakEntity<Library>,
+    files: Files,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let saved = library.read_with(cx, |library, _| library.saved)?;
+    let is_due = saved.is_some_and(|saved| {
+        let read = files.read().journal_read();
+        saved == 0 || read.abs_diff(saved) > SAVE_AFTER
+    });
+    if !is_due {
+        return Ok(());
+    }
+    let (read, smaller) = cx
+        .background_spawn(async move {
+            let index = files.read();
+            let saved = save(&index);
+            let may_shrink = saved.is_ok() && index.is_worn();
+            report(saved);
+            let smaller = may_shrink.then(load).flatten();
+            (index.journal_read(), smaller)
+        })
+        .await;
+    library.update(cx, |library, cx| {
+        library.saved = Some(read);
+        if let Some(smaller) = smaller {
+            library.files = Files::new(smaller);
+            cx.notify();
+        }
+    })
+}
+
 fn catch_up(files: &Files, wanted: &Wanted) -> Outcome {
     let (has_drives, has_rules) = {
         let index = files.read();
@@ -257,8 +263,7 @@ fn catch_up(files: &Files, wanted: &Wanted) -> Outcome {
     }
 }
 
-/// Reads your own folder, to have something to show before everything is read. AppData is most of
-/// that folder and none of what you made, so it waits.
+/// Your own folder, to have something to find while the drives are read. AppData would slow it down.
 fn read_home(mut rules: Vec<Rule>) -> Index {
     let home: Vec<PathBuf> = std::env::home_dir().into_iter().collect();
     rules.insert(0, Rule::new("AppData", Place::Skip));
