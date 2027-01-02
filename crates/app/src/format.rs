@@ -4,7 +4,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
-/// The end of a file name, short enough for the small square in front of it.
+/// At most four letters, to fit in the small square of a row.
 pub fn extension(name: &str) -> String {
     match name.rsplit_once('.') {
         Some((_, end)) => end.chars().take(4).collect(),
@@ -12,7 +12,7 @@ pub fn extension(name: &str) -> String {
     }
 }
 
-/// A folder without the part that all of your own folders start with.
+/// The path, without your home folder in front.
 pub fn folder(path: &Path) -> String {
     short_folder(path, std::env::home_dir().as_deref())
 }
@@ -58,7 +58,6 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// A number with a comma after every three digits.
 pub fn count(number: usize) -> String {
     let digits = number.to_string();
     let mut text = String::new();

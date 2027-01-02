@@ -58,7 +58,6 @@ impl Launcher {
         let length = |length| if is_still { Duration::ZERO } else { length };
         let on = |is_on| if is_on { 1. } else { 0. };
 
-        // The panel covers the pill, so its height only matters once it is the pill again.
         let height = self.pill_height(found_nothing);
         self.height.go(height, length(GROW), MOVE, now);
         for (place, row) in self.rows.iter_mut().enumerate() {
@@ -219,7 +218,6 @@ impl Launcher {
     }
 }
 
-/// The folder that is searched, in front of the text.
 fn folder_chip(folder: &Path, cx: &mut Context<Launcher>) -> Div {
     let name = folder.file_name().unwrap_or(folder.as_os_str());
     div()

@@ -48,7 +48,6 @@ impl Rect {
         }
     }
 
-    /// Puts an element here, inside its parent.
     pub fn place(self, element: Div) -> Div {
         element
             .absolute()
@@ -58,7 +57,7 @@ impl Rect {
             .h(px(self.height))
     }
 
-    /// The same place in dots on the screen.
+    /// The same place in physical pixels.
     pub fn in_dots(self, scale: f32) -> Bounds<i32> {
         let dots = |length: f32| (length * scale).round() as i32;
         Bounds::new(
@@ -171,12 +170,11 @@ impl Layout {
         ((self.turn - 0.94) / 0.06).clamp(0., 1.)
     }
 
-    /// How visible things are that only the pill has.
     pub fn pill_only(self) -> f32 {
         (1. - self.turn * 4.).clamp(0., 1.)
     }
 
-    /// How visible the preview next to the list is. It waits until the list has made room.
+    /// Waits until the list has made room.
     pub fn side_only(self) -> f32 {
         ((self.turn - 0.7) / 0.3).clamp(0., 1.)
     }
@@ -199,7 +197,6 @@ impl Layout {
         Rect::new(24., 20., (self.frame.width - rest).min(560.), 52.)
     }
 
-    /// The button that opens a menu.
     pub fn dropdown(self, menu: Menu) -> Rect {
         let place = match menu {
             Menu::Time => 0.,
@@ -247,7 +244,7 @@ impl Layout {
     }
 }
 
-/// How far the knob is along a rail, from 0 to 1, when the mouse holds it at `mouse`.
+/// From 0 at the top of the rail to 1 at the bottom.
 pub fn knob_part(rail: Rect, mouse: f32) -> f32 {
     ((mouse - rail.top - KNOB_HEIGHT / 2.) / (rail.height - KNOB_HEIGHT)).clamp(0., 1.)
 }

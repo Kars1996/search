@@ -1,5 +1,3 @@
-//! The shortcut that opens Marker.
-
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::{Event, send};
 
-/// A key that no keyboard has and no program uses.
+/// Windows lists this number as unassigned.
 const UNUSED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
 
 /// The shortcut as `Shortcut::packed` gives it, where the hook can read it.
@@ -29,7 +27,7 @@ pub struct Shortcut {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
-    /// The number that Windows has for the key.
+    /// A Windows virtual key code.
     pub key: u16,
 }
 
@@ -73,7 +71,6 @@ impl Shortcut {
         self.win || self.ctrl || self.alt || is_function_key
     }
 
-    /// The names on the keys.
     pub fn names(self) -> Vec<String> {
         let modifiers = [
             (self.ctrl, "Ctrl"),

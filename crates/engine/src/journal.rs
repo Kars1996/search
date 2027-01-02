@@ -17,7 +17,6 @@ use crate::folder::{OpenFolder, wide_path};
 
 const BUFFER_BYTES: usize = 256 * 1024;
 
-/// A place in the journal of one drive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position {
     /// Windows gives a journal another number when it starts a new one.
@@ -100,7 +99,7 @@ impl Position {
     }
 }
 
-/// Reads the records after the first number, which is the place where the next read starts.
+/// The first number in the buffer is the place where the next read starts.
 fn add_folders(buffer: &[u64], written: usize, folders: &mut HashSet<u64>) {
     let mut at = size_of::<u64>();
     while at + size_of::<USN_RECORD_V2>() <= written {

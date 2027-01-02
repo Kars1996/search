@@ -40,7 +40,6 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The window, while it is open.
 struct Opened(AnyWindowHandle);
 
 impl Global for Opened {}
@@ -455,7 +454,6 @@ fn flip_drive(drive: &PathBuf, cx: &mut App) {
     });
 }
 
-/// One setting: its name, and room for a control behind it.
 fn line(name: impl Into<SharedString>) -> Div {
     div()
         .flex()

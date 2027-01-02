@@ -55,7 +55,6 @@ pub struct Listing {
     folders: Vec<(Id, Vec<u16>)>,
 }
 
-/// Collects what folders contain, from several threads at once.
 pub struct Scan<'a> {
     rules: &'a Rules,
     next: AtomicU32,
@@ -129,7 +128,6 @@ fn root_batch(roots: &[PathBuf]) -> Batch {
 }
 
 impl<'scope> Scan<'scope> {
-    /// New entries take the ids from `next` on.
     pub fn new(rules: &'scope Rules, next: Id) -> Scan<'scope> {
         Scan {
             rules,
@@ -151,7 +149,7 @@ impl<'scope> Scan<'scope> {
         self.add(folder, listing, scope);
     }
 
-    /// Lists a folder and keeps the entries that `is_new` says yes to.
+    /// Keeps the entries that `is_new` says yes to.
     pub fn list(
         &self,
         folder: &Folder,

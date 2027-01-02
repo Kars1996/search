@@ -1,5 +1,3 @@
-//! The top of the panel: what it is dragged by, the filters and the window buttons.
-
 use std::time::Instant;
 
 use gpui::{

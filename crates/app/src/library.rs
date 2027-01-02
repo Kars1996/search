@@ -21,10 +21,9 @@ const UNWATCHED: Duration = Duration::from_secs(30);
 /// The least time between two readings of everything, for a drive whose journal keeps failing.
 const BETWEEN_READS: Duration = Duration::from_secs(10 * 60);
 
-/// Windows keeps the last 32 MB of changes on a drive. The saved list has to be newer than that.
+/// Well below the 32 MB of changes that Windows keeps on a drive by default.
 const SAVE_AFTER: u64 = 16 << 20;
 
-/// The index, shared between the searches and what keeps it up to date. An id stays the same file.
 #[derive(Clone, Default)]
 pub struct Files(Arc<RwLock<Index>>);
 
@@ -53,7 +52,6 @@ impl Files {
     }
 }
 
-/// Which folders the list should have.
 #[derive(Clone)]
 struct Wanted {
     drives: Vec<PathBuf>,
@@ -80,7 +78,6 @@ enum Outcome {
     Lost,
 }
 
-/// The list of files, and whether everything is being read.
 pub struct Library {
     files: Files,
     is_reading: bool,
@@ -126,7 +123,6 @@ impl Library {
         self.is_reading
     }
 
-    /// Follows changes closely while the list is on the screen.
     pub fn watch(&mut self, is_watched: bool) {
         self.is_watched = is_watched;
         if is_watched {
@@ -257,8 +253,7 @@ fn catch_up(files: &Files, wanted: &Wanted) -> Outcome {
     }
 }
 
-/// Reads your own folder, to have something to show before everything is read. AppData is most of
-/// that folder and none of what you made, so it waits.
+/// Your own folder, to have something to find while the drives are read. AppData would slow it down.
 fn read_home(mut rules: Vec<Rule>) -> Index {
     let home: Vec<PathBuf> = std::env::home_dir().into_iter().collect();
     rules.insert(0, Rule::new("AppData", Place::Skip));

@@ -1,5 +1,3 @@
-//! Small things that every window draws.
-
 use gpui::{
     Div, ElementId, FontWeight, MouseButton, Rgba, SharedString, Stateful, div, prelude::*, px,
     rgb, rgba, svg,

@@ -1,5 +1,3 @@
-//! The icon next to the clock.
-
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -27,8 +25,7 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// Explorer sends this when it starts again, and has then lost the icon.
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 
-/// Shows the icon. The thread that calls this has to read its messages for as long as the icon is
-/// there.
+/// The thread that calls this has to read its messages for as long as the icon is there.
 pub fn show() -> Result<()> {
     // SAFETY: the class and the window have static names, and `on_message` has the signature that
     // the class needs.
