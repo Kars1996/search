@@ -34,7 +34,7 @@ Windows keeps <kbd>Win</kbd> <kbd>Space</kbd> for switching the keyboard languag
 
 ## Folder rules
 
-The settings have a list of folders, each with what to do with the files in it: show them, show them last, or skip them. A rule is for one folder, or for every folder with the same name. It counts for everything inside, until a folder in there has a rule of its own.
+The settings have a list of folders, each with what to do with the files in it: show them, show them last, or skip them. A rule is for one folder, or for every folder with the same name. It counts for everything inside, until a folder in there has a rule of its own. Nothing in a skipped folder is read, so you can't show one of the folders in it.
 
 At first `node_modules` and `.git` are skipped, and `AppData`, `Windows` and `Program Files` come last. Hidden files also come last.
 
