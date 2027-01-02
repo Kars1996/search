@@ -155,9 +155,11 @@ impl Index {
             };
             let is_folder = entry.kind == Kind::Folder;
             let is_same = is_folder == (self.kind(id) == Kind::Folder)
+                && entry.hidden == self.hidden[id as usize]
                 && (!is_folder || folders.with_number(entry.file_id).any(|other| other == id));
             if !is_same {
-                // Another one took its name. The old one stays in `known` and is removed.
+                // Another one took its name, or it became hidden, which also changes the rank of what
+                // is inside. The old one stays in `known` and is removed.
                 return true;
             }
             known.remove(name);
