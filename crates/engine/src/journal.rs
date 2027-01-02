@@ -49,19 +49,19 @@ fn call<I, O>(drive: HANDLE, code: u32, input: Option<&I>, output: &mut [O]) -> 
     Ok(written as usize)
 }
 
-fn facts(drive: &OpenFolder) -> io::Result<USN_JOURNAL_DATA_V0> {
-    let mut facts = [USN_JOURNAL_DATA_V0::default()];
-    call::<(), _>(drive.0, FSCTL_QUERY_USN_JOURNAL, None, &mut facts)?;
-    Ok(facts[0])
+fn query(drive: &OpenFolder) -> io::Result<USN_JOURNAL_DATA_V0> {
+    let mut journal = [USN_JOURNAL_DATA_V0::default()];
+    call::<(), _>(drive.0, FSCTL_QUERY_USN_JOURNAL, None, &mut journal)?;
+    Ok(journal[0])
 }
 
 impl Position {
     /// The end of the journal of the drive that `path` is on.
     pub fn now(path: &Path) -> Option<Position> {
-        let facts = facts(&open_drive_of(path).ok()?).ok()?;
+        let journal = query(&open_drive_of(path).ok()?).ok()?;
         Some(Position {
-            journal: facts.UsnJournalID,
-            next: facts.NextUsn,
+            journal: journal.UsnJournalID,
+            next: journal.NextUsn,
         })
     }
 
@@ -70,14 +70,14 @@ impl Position {
     /// Fails when the journal no longer goes back this far.
     pub fn advance(&mut self, path: &Path) -> io::Result<HashSet<u64>> {
         let drive = open_drive_of(path)?;
-        let facts = facts(&drive)?;
-        if facts.UsnJournalID != self.journal || self.next < facts.FirstUsn {
+        let journal = query(&drive)?;
+        if journal.UsnJournalID != self.journal || self.next < journal.FirstUsn {
             return Err(io::ErrorKind::NotFound.into());
         }
         let mut folders = HashSet::new();
         // `u64` so that the records Windows writes are aligned.
         let mut buffer = vec![0u64; BUFFER_BYTES / 8];
-        while self.next < facts.NextUsn {
+        while self.next < journal.NextUsn {
             let input = READ_USN_JOURNAL_DATA_V0 {
                 StartUsn: self.next,
                 ReasonMask: u32::MAX,
